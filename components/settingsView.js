@@ -102,4 +102,5 @@ class SettingsView extends View {
         }
     }
 }
+
 module.exports = { SettingsView };
