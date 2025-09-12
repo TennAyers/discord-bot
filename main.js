@@ -17,6 +17,7 @@ const client = new Client({
 client.commands = new Collection();
 client.lobbies = new Collection();
 
+client.settings = new Collection(); // ← この行を追加！
 //-----------コマンドを読み込む--------------------------
 const slashcommandsPath = path.join(__dirname, 'commands');
 const slashcommandFiles = fs.readdirSync(slashcommandsPath).filter(file => file.endsWith('.js'));
