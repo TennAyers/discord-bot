@@ -4,8 +4,8 @@ const {
     ButtonBuilder,
     ButtonStyle,
     EmbedBuilder,
-    View,
-    InteractionType
+    View, // <-- この行を追加
+    InteractionType // <-- この行も追加
 } = require('discord.js');
 const {
     saveSettings
@@ -13,12 +13,10 @@ const {
 
 class SettingsView extends View {
     constructor(guild) {
-        super({ timeout: 180000 }); // タイムアウトを180秒に設定
+        super({ timeout: 180000 });
         this.guild = guild;
         this.notificationChannelId = null;
         this.voiceChannelIds = [];
-
-        // UIコンポーネントを初期化
         this.addComponents();
     }
 
@@ -54,7 +52,6 @@ class SettingsView extends View {
         this.addComponents(textSelectMenu, voiceSelectMenu, saveButton);
     }
     
-    // SelectMenuのコールバック
     async onSelect(interaction) {
         if (interaction.customId === 'text-channel-select') {
             this.notificationChannelId = interaction.values[0];
@@ -65,7 +62,6 @@ class SettingsView extends View {
         }
     }
 
-    // Buttonのコールバック
     async onButtonClick(interaction) {
         if (interaction.customId === 'save-settings') {
             if (this.notificationChannelId && this.voiceChannelIds.length > 0) {
@@ -98,7 +94,6 @@ class SettingsView extends View {
         }
     }
 
-    // `onSelect`と`onButtonClick`を統合
     async onInteractionCreate(interaction) {
         if (interaction.isStringSelectMenu()) {
             await this.onSelect(interaction);
