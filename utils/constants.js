@@ -50,8 +50,8 @@ const MAP_LIST = {
     "パール": "map_8.png",
     "ロータス": "map_9.png",
     "サンセット": "map_10.avif",
-    "アビス": "map_11.avif",
-    "カロード": "map_12.avif"
+    "アビス": "map_11.png",
+    "カロード": "map_12.png"
 };
 
 module.exports = { RANK_ROLES, RANK_CATEGORIES, MAP_LIST };
