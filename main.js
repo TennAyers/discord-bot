@@ -16,8 +16,8 @@ const client = new Client({
 
 client.commands = new Collection();
 client.lobbies = new Collection();
-client.cooldowns = new Collection();
 
+//-----------コマンドを読み込む--------------------------
 const foldersPath = path.join(__dirname, 'commands');
 const commandFolders = fs.readdirSync(foldersPath);
 
@@ -36,6 +36,7 @@ for (const folder of commandFolders) {
     }
 }
 
+//-----------イベントを読み込む--------------------------
 const eventsPath = path.join(__dirname, 'events');
 const eventFiles = fs.readdirSync(eventsPath).filter(file => file.endsWith('.js'));
 
@@ -50,21 +51,7 @@ for (const file of eventFiles) {
     console.log(`-> [Loaded Event] ${event.name}`);
 }
 
-client.once(Events.ClientReady, async c => {
-    console.log(`Ready! Logged in as ${c.user.tag}`);
-    try {
-        await client.application.commands.set(client.commands.map(cmd => cmd.data));
-        console.log(`Successfully reloaded ${client.commands.size} application (/) commands.`);
-    } catch (error) {
-        console.error('Failed to reload application (/) commands:', error);
-    }
-    const activity = {
-        type: ActivityType.Watching,
-        name: "サーバーを監視中"
-    };
-    client.user.setPresence({ activities: [activity], status: 'online' });
-});
-
+//-----------インタラクションを処理する--------------------------
 client.on(Events.InteractionCreate, async interaction => {
     if (interaction.isChatInputCommand()) {
         const command = client.commands.get(interaction.commandName);
@@ -83,6 +70,22 @@ client.on(Events.InteractionCreate, async interaction => {
             }
         }
     }
+});
+
+
+client.once(Events.ClientReady, async c => {
+    console.log(`Ready! Logged in as ${c.user.tag}`);
+    try {
+        await client.application.commands.set(client.commands.map(cmd => cmd.data));
+        console.log(`Successfully reloaded ${client.commands.size} application (/) commands.`);
+    } catch (error) {
+        console.error('Failed to reload application (/) commands:', error);
+    }
+    const activity = {
+        type: ActivityType.Watching,
+        name: "サーバーを監視中"
+    };
+    client.user.setPresence({ activities: [activity], status: 'online' });
 });
 
 client.login(process.env.TOKEN);
