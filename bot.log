@@ -1,0 +1,533 @@
+"""
+Discord Voice Bot - with Notification Feature (Multi-VC support)
+通知機能付きDiscordボイスボット (複数VC対応版)
+"""
+import discord
+from discord.ext import commands
+import logging
+import json
+import os
+
+logger = logging.getLogger(__name__)
+
+# --- 設定ファイルを管理する部分 ---
+SETTINGS_FILE = "settings.json"
+
+def load_settings():
+    if os.path.exists(SETTINGS_FILE):
+        with open(SETTINGS_FILE, 'r', encoding='utf-8') as f:
+            return json.load(f)
+    return {}
+
+def save_settings(settings):
+    with open(SETTINGS_FILE, 'w', encoding='utf-8') as f:
+        json.dump(settings, f, indent=4)
+
+# --- BOT本体のクラス ---
+
+class DiscordBot(commands.Bot):
+    def __init__(self):
+        intents = discord.Intents.default()
+        intents.message_content = True
+        intents.voice_states = True
+        
+        super().__init__(
+            command_prefix='!',
+            intents=intents,
+            help_command=None
+        )
+        self.settings = load_settings()
+
+    async def on_ready(self):
+        if self.user:
+            logger.info(f"ボット '{self.user}' がログインしました")
+        await self.change_presence(activity=discord.Game(name="!help でコマンド確認"))
+
+    async def on_voice_state_update(self, member, before, after):
+        if member.bot:
+            return
+
+        guild_id = str(member.guild.id)
+        
+        if guild_id not in self.settings:
+            return
+        
+        server_settings = self.settings[guild_id]
+        target_voice_channel_ids = server_settings.get("voice_channel_ids", [])
+        notification_channel_id = server_settings.get("notification_channel_id")
+
+        if not target_voice_channel_ids or not notification_channel_id:
+            return
+            
+        if after.channel and str(after.channel.id) in target_voice_channel_ids:
+            if len(after.channel.members) == 1 and before.channel != after.channel:
+                notification_channel = self.get_channel(int(notification_channel_id))
+                if notification_channel:
+                    embed = discord.Embed(
+                        description=f"**📞 {member.display_name} が通話を始めました**",
+                        color=discord.Color.green()
+                    )
+                    await notification_channel.send(embed=embed)
+                else:
+                    logger.warning(f"通知チャンネルが見つかりませんでした。ID: {notification_channel_id}")
+
+
+# --- UIコンポーネント (プルダウンメニューやボタン) ---
+
+class TextChannelSelect(discord.ui.Select):
+    def __init__(self, channels):
+        options = [discord.SelectOption(label=ch.name, value=str(ch.id)) for ch in channels[:25]]
+        super().__init__(placeholder="通知を送るテキストチャンネルを選択...", options=options)
+    
+    async def callback(self, interaction: discord.Interaction):
+        self.view.notification_channel_id = self.values[0]
+        # 【変更点】メッセージを送信せずに、UIを更新するだけにする
+        await interaction.response.defer() # ボタンを押したことをDiscordに通知する（「インタラクションに失敗しました」と表示されるのを防ぐ）
+
+
+class VoiceChannelSelect(discord.ui.Select):
+    def __init__(self, channels):
+        options = [discord.SelectOption(label=ch.name, value=str(ch.id)) for ch in channels[:25]]
+        max_selectable = min(len(channels), 25)
+        super().__init__(placeholder="監視するボイスチャンネルを複数選択できます...", min_values=1, max_values=max_selectable, options=options)
+
+    async def callback(self, interaction: discord.Interaction):
+        self.view.voice_channel_ids = self.values
+        # 【変更点】こちらも同様に、メッセージを送信せずにUIを更新するだけにする
+        await interaction.response.defer()
+
+class SettingsView(discord.ui.View):
+    def __init__(self, guild):
+        super().__init__(timeout=180)
+        self.guild = guild
+        self.notification_channel_id = None
+        self.voice_channel_ids = []
+
+        text_channels = [ch for ch in guild.text_channels if ch.permissions_for(guild.me).send_messages]
+        voice_channels = guild.voice_channels
+
+        self.add_item(TextChannelSelect(text_channels))
+        self.add_item(VoiceChannelSelect(voice_channels))
+
+    @discord.ui.button(label="設定を保存", style=discord.ButtonStyle.green, row=2)
+    async def save_button(self, interaction: discord.Interaction, button: discord.ui.Button):
+        if self.notification_channel_id and self.voice_channel_ids:
+            bot = interaction.client
+            guild_id = str(interaction.guild.id)
+            
+            if guild_id not in bot.settings:
+                bot.settings[guild_id] = {}
+            
+            bot.settings[guild_id]["notification_channel_id"] = self.notification_channel_id
+            bot.settings[guild_id]["voice_channel_ids"] = self.voice_channel_ids
+            
+            save_settings(bot.settings)
+            
+            # 設定内容をまとめたEmbedを作成
+            noti_ch_name = interaction.guild.get_channel(int(self.notification_channel_id)).name
+            vc_ch_names = [interaction.guild.get_channel(int(vid)).name for vid in self.voice_channel_ids]
+
+            embed = discord.Embed(title="✅ 設定を保存しました", color=discord.Color.green())
+            embed.add_field(name="通知先チャンネル", value=f"#{noti_ch_name}", inline=False)
+            embed.add_field(name="監視対象ボイスチャンネル", value=",\n".join(f"🔊 {name}" for name in vc_ch_names), inline=False)
+            
+            # 元のメッセージを編集して、Embedと無効化したUIを表示
+            await interaction.response.edit_message(content=None, embed=embed, view=None)
+            self.stop()
+        else:
+            await interaction.response.send_message("❌ 通知先チャンネルと、監視対象のボイスチャンネル（1つ以上）を選択してください。", ephemeral=True)
+
+
+# --- コマンドをBOTに登録するための setup 関数 (変更なし) ---
+async def setup(bot: DiscordBot):
+    @bot.command(name='settings', help='通話開始の通知設定を行います。(管理者のみ)')
+    @commands.has_permissions(administrator=True)
+    async def settings(ctx):
+        view = SettingsView(ctx.guild)
+        await ctx.send("通話開始通知の設定を行います。\n以下のプルダウンから各チャンネルを選択し、「設定を保存」ボタンを押してください。", view=view)
+
+    @bot.command(name='join', help='BOTをボイスチャンネルに参加させます。')
+    async def join(ctx):
+        if not ctx.author.voice:
+            await ctx.send("❌ まずボイスチャンネルに接続してください。")
+            return
+        channel = ctx.author.voice.channel
+        if ctx.voice_client is not None:
+            await ctx.voice_client.move_to(channel)
+        else:
+            await channel.connect()
+        await ctx.send(f"🔊 {channel.name} に参加しました。")
+
+    @bot.command(name='leave', help='BOTをボイスチャンネルから退出させます。')
+    async def leave(ctx):
+        if ctx.voice_client is None:
+            await2025-09-11 12:18:56,882 [INFO] __main__: Discord Bot を起動中...
+2025-09-11 12:18:56,882 [INFO] discord.client: logging in using static token
+2025-09-11 12:18:57,526 [INFO] discord.gateway: Shard ID None has connected to Gateway (Session ID: e3449068b7ff2a7b1477a5ca6b37cd1b).
+2025-09-11 12:18:59,530 [INFO] bot: ボット '試作BOT幅丸君#2416' がログインしました
+2025-09-11 12:19:24,166 [INFO] __main__: Discord Bot を起動中...
+2025-09-11 12:19:24,166 [INFO] discord.client: logging in using static token
+2025-09-11 12:19:24,724 [INFO] discord.gateway: Shard ID None has connected to Gateway (Session ID: b348b8856db99359fcf429f90f384ada).
+2025-09-11 12:19:26,730 [INFO] bot: ボット '試作BOT幅丸君#2416' がログインしました
+2025-09-11 12:25:29,519 [INFO] discord.gateway: Shard ID None has successfully RESUMED session b348b8856db99359fcf429f90f384ada.
+2025-09-11 12:34:42,994 [INFO] discord.client: logging in using static token
+2025-09-11 12:34:43,794 [INFO] discord.gateway: Shard ID None has connected to Gateway (Session ID: ab17ffb7a943beb89f585ed9346b8030).
+2025-09-11 12:34:45,800 [INFO] bot: ボット '試作BOT幅丸君#2416' がログインしました
+2025-09-11 12:38:03,767 [INFO] __main__: ✅ プレフィックスコマンドを登録しました。
+2025-09-11 12:38:03,768 [INFO] __main__: ✅ Cog 'valorant' の読み込みに成功しました。
+2025-09-11 12:38:03,768 [INFO] discord.client: logging in using static token
+2025-09-11 12:38:04,338 [INFO] discord.gateway: Shard ID None has connected to Gateway (Session ID: d1d3000886b0956823c3762a4b9a5ed1).
+2025-09-11 12:38:06,346 [INFO] bot: ボット '試作BOT幅丸君#2416' がログインしました
+2025-09-11 12:38:06,663 [INFO] bot: 2個のスラッシュコマンドを同期しました。
+2025-09-11 12:38:29,782 [ERROR] discord.ext.commands.bot: Ignoring exception in command None
+discord.ext.commands.errors.CommandNotFound: Command "list" is not found
+2025-09-11 12:41:10,343 [INFO] __main__: ✅ プレフィックスコマンドを登録しました。
+2025-09-11 12:41:10,360 [INFO] __main__: ✅ Cog 'valorant' の読み込みに成功しました。
+2025-09-11 12:41:10,361 [INFO] discord.client: logging in using static token
+2025-09-11 12:41:11,007 [INFO] discord.gateway: Shard ID None has connected to Gateway (Session ID: f28621a3da789554f6422b6faba742f2).
+2025-09-11 12:41:13,011 [INFO] bot: ボット '試作BOT幅丸君#2416' がログインしました
+2025-09-11 12:41:13,251 [INFO] bot: 2個のスラッシュコマンドを同期しました。
+2025-09-11 12:41:16,295 [ERROR] discord.ext.commands.bot: Ignoring exception in command None
+discord.ext.commands.errors.CommandNotFound: Command "list" is not found
+2025-09-11 12:43:04,227 [INFO] __main__: ✅ プレフィックスコマンドを登録しました。
+2025-09-11 12:43:04,234 [INFO] __main__: ✅ Cog 'valorant' の読み込みに成功しました。
+2025-09-11 12:43:04,234 [INFO] discord.client: logging in using static token
+2025-09-11 12:43:04,806 [INFO] discord.gateway: Shard ID None has connected to Gateway (Session ID: 3f03745bc75283030ef3370b6ee7db4a).
+2025-09-11 12:43:06,811 [INFO] bot: ボット '試作BOT幅丸君#2416' がログインしました
+2025-09-11 12:43:07,144 [INFO] bot: 2個のスラッシュコマンドを同期しました。
+2025-09-11 12:50:59,185 [INFO] __main__: ✅ プレフィックスコマンドを登録しました。
+2025-09-11 12:50:59,186 [INFO] __main__: ✅ Cog 'valorant' の読み込みに成功しました。
+2025-09-11 12:50:59,186 [INFO] discord.client: logging in using static token
+2025-09-11 12:51:00,159 [INFO] discord.gateway: Shard ID None has connected to Gateway (Session ID: 9e8a6f38fc0bdd2b88da0ef71f66c7d1).
+2025-09-11 12:51:02,179 [INFO] bot: ボット '試作BOT幅丸君#2416' がログインしました
+2025-09-11 12:51:02,388 [INFO] bot: 2個のスラッシュコマンドを同期しました。
+2025-09-11 12:56:05,187 [INFO] __main__: ✅ プレフィックスコマンドを登録しました。
+2025-09-11 12:56:05,192 [INFO] __main__: ✅ Cog 'valorant' の読み込みに成功しました。
+2025-09-11 12:56:05,192 [INFO] discord.client: logging in using static token
+2025-09-11 12:56:06,005 [INFO] discord.gateway: Shard ID None has connected to Gateway (Session ID: 44fb6a575effeb92c458b2d527877b7f).
+2025-09-11 12:56:08,014 [INFO] bot: ボット '試作BOT幅丸君#2416' がログインしました
+2025-09-11 12:56:08,447 [INFO] bot: 2個のスラッシュコマンドを同期しました。
+2025-09-11 13:03:53,999 [INFO] __main__: ✅ プレフィックスコマンドを登録しました。
+2025-09-11 13:03:54,004 [INFO] __main__: ✅ Cog 'valorant' の読み込みに成功しました。
+2025-09-11 13:03:54,005 [INFO] discord.client: logging in using static token
+2025-09-11 13:03:54,771 [INFO] discord.gateway: Shard ID None has connected to Gateway (Session ID: e25fb2bb849c8babcab2f39a1cb51375).
+2025-09-11 13:03:56,779 [INFO] bot: ボット '試作BOT幅丸君#2416' がログインしました
+2025-09-11 13:03:57,111 [INFO] bot: 3個のスラッシュコマンドを同期しました。
+2025-09-11 13:04:26,946 [INFO] __main__: ✅ プレフィックスコマンドを登録しました。
+2025-09-11 13:04:26,947 [INFO] __main__: ✅ Cog 'valorant' の読み込みに成功しました。
+2025-09-11 13:04:26,947 [INFO] discord.client: logging in using static token
+2025-09-11 13:04:27,704 [INFO] discord.gateway: Shard ID None has connected to Gateway (Session ID: c7c302ff25afd0ce1eecb368e4a11dd6).
+2025-09-11 13:04:29,722 [INFO] bot: ボット '試作BOT幅丸君#2416' がログインしました
+2025-09-11 13:04:30,074 [INFO] bot: 3個のスラッシュコマンドを同期しました。
+2025-09-11 13:06:59,071 [INFO] __main__: ✅ プレフィックスコマンドを登録しました。
+2025-09-11 13:06:59,074 [INFO] __main__: ✅ Cog 'valorant' の読み込みに成功しました。
+2025-09-11 13:06:59,074 [INFO] discord.client: logging in using static token
+2025-09-11 13:06:59,683 [INFO] discord.gateway: Shard ID None has connected to Gateway (Session ID: 6de4e6da938ecc22bda4b9b313e7f3fd).
+2025-09-11 13:07:01,689 [INFO] bot: ボット '試作BOT幅丸君#2416' がログインしました
+2025-09-11 13:07:02,131 [INFO] bot: 3個のスラッシュコマンドを同期しました。
+2025-09-11 13:23:36,749 [INFO] __main__: ✅ プレフィックスコマンドを登録しました。
+2025-09-11 13:23:36,755 [ERROR] __main__: ❌ Cog 'valorant' の読み込みに失敗しました: Extension 'valorant' raised an error: ValueError: View is not persistent. Items need to have a custom_id set and View must have no timeout
+2025-09-11 13:23:36,756 [INFO] discord.client: logging in using static token
+2025-09-11 13:23:37,464 [INFO] discord.gateway: Shard ID None has connected to Gateway (Session ID: a4e9a38c428b4cebf9f99dc987e8500e).
+2025-09-11 13:23:39,471 [INFO] bot: ボット '試作BOT幅丸君#2416' がログインしました
+2025-09-11 13:23:41,097 [INFO] bot: 0個のスラッシュコマンドを同期しました。
+2025-09-11 13:24:19,507 [INFO] __main__: ✅ プレフィックスコマンドを登録しました。
+2025-09-11 13:24:19,512 [ERROR] __main__: ❌ Cog 'valorant' の読み込みに失敗しました: Extension 'valorant' raised an error: ValueError: View is not persistent. Items need to have a custom_id set and View must have no timeout
+2025-09-11 13:24:19,513 [INFO] discord.client: logging in using static token
+2025-09-11 13:24:20,237 [INFO] discord.gateway: Shard ID None has connected to Gateway (Session ID: d8c7b4dbd5f03b14f13621cac370c953).
+2025-09-11 13:24:22,249 [INFO] bot: ボット '試作BOT幅丸君#2416' がログインしました
+2025-09-11 13:24:22,405 [INFO] bot: 0個のスラッシュコマンドを同期しました。
+2025-09-11 13:25:18,455 [INFO] __main__: ✅ プレフィックスコマンドを登録しました。
+2025-09-11 13:25:18,462 [INFO] __main__: ✅ Cog 'valorant' の読み込みに成功しました。
+2025-09-11 13:25:18,462 [INFO] discord.client: logging in using static token
+2025-09-11 13:25:19,138 [INFO] discord.gateway: Shard ID None has connected to Gateway (Session ID: 4733d312ae082c4f04f7de3f9b4d954e).
+2025-09-11 13:25:21,162 [INFO] bot: ボット '試作BOT幅丸君#2416' がログインしました
+2025-09-11 13:25:21,477 [INFO] bot: 4個のスラッシュコマンドを同期しました。
+2025-09-11 13:32:32,795 [INFO] __main__: ✅ プレフィックスコマンドを登録しました。
+2025-09-11 13:32:32,802 [INFO] __main__: ✅ Cog 'valorant' の読み込みに成功しました。
+2025-09-11 13:32:32,802 [INFO] discord.client: logging in using static token
+2025-09-11 13:32:33,512 [INFO] discord.gateway: Shard ID None has connected to Gateway (Session ID: 59022a69e6ed6a75ed314a17f38d8832).
+2025-09-11 13:32:35,541 [INFO] bot: ボット '試作BOT幅丸君#2416' がログインしました
+2025-09-11 13:32:35,840 [INFO] bot: 4個のスラッシュコマンドを同期しました。
+2025-09-11 13:34:05,218 [ERROR] discord.ui.view: Ignoring exception in view <View timeout=60 children=1> for item <TierSelect placeholder='アイアンのティアを選択...' min_values=1 max_values=1 disabled=False id=None>
+Traceback (most recent call last):
+  File "/home/runner/workspace/valorant.py", line 114, in callback
+    await interaction.followup.send(
+  File "/home/runner/workspace/.pythonlibs/lib/python3.11/site-packages/discord/webhook/async_.py", line 1900, in send
+    data = await adapter.execute_webhook(
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/runner/workspace/.pythonlibs/lib/python3.11/site-packages/discord/webhook/async_.py", line 224, in request
+    raise NotFound(response, data)
+discord.errors.NotFound: 404 Not Found (error code: 10015): Unknown Webhook
+
+During handling of the above exception, another exception occurred:
+
+Traceback (most recent call last):
+  File "/home/runner/workspace/.pythonlibs/lib/python3.11/site-packages/discord/ui/view.py", line 552, in _scheduled_task
+    await item.callback(interaction)
+  File "/home/runner/workspace/valorant.py", line 123, in callback
+    await interaction.response.send_message(
+  File "/home/runner/workspace/.pythonlibs/lib/python3.11/site-packages/discord/interactions.py", line 1051, in send_message
+    response = await adapter.create_interaction_response(
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/runner/workspace/.pythonlibs/lib/python3.11/site-packages/discord/webhook/async_.py", line 224, in request
+    raise NotFound(response, data)
+discord.errors.NotFound: 404 Not Found (error code: 10062): Unknown interaction
+2025-09-11 13:34:15,708 [ERROR] discord.ui.view: Ignoring exception in view <View timeout=60 children=1> for item <TierSelect placeholder='アイアンのティアを選択...' min_values=1 max_values=1 disabled=False id=None>
+Traceback (most recent call last):
+  File "/home/runner/workspace/valorant.py", line 114, in callback
+    await interaction.followup.send(
+  File "/home/runner/workspace/.pythonlibs/lib/python3.11/site-packages/discord/webhook/async_.py", line 1900, in send
+    data = await adapter.execute_webhook(
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/runner/workspace/.pythonlibs/lib/python3.11/site-packages/discord/webhook/async_.py", line 224, in request
+    raise NotFound(response, data)
+discord.errors.NotFound: 404 Not Found (error code: 10015): Unknown Webhook
+
+During handling of the above exception, another exception occurred:
+
+Traceback (most recent call last):
+  File "/home/runner/workspace/.pythonlibs/lib/python3.11/site-packages/discord/ui/view.py", line 552, in _scheduled_task
+    await item.callback(interaction)
+  File "/home/runner/workspace/valorant.py", line 123, in callback
+    await interaction.response.send_message(
+  File "/home/runner/workspace/.pythonlibs/lib/python3.11/site-packages/discord/interactions.py", line 1051, in send_message
+    response = await adapter.create_interaction_response(
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/runner/workspace/.pythonlibs/lib/python3.11/site-packages/discord/webhook/async_.py", line 224, in request
+    raise NotFound(response, data)
+discord.errors.NotFound: 404 Not Found (error code: 10062): Unknown interaction
+2025-09-11 13:41:30,726 [INFO] __main__: ✅ プレフィックスコマンドを登録しました。
+2025-09-11 13:41:30,727 [INFO] __main__: ✅ Cog 'valorant' の読み込みに成功しました。
+2025-09-11 13:41:30,727 [INFO] discord.client: logging in using static token
+2025-09-11 13:41:31,415 [INFO] discord.gateway: Shard ID None has connected to Gateway (Session ID: 91541f6a699951283c638be942f5aa49).
+2025-09-11 13:41:33,423 [INFO] bot: ボット '試作BOT幅丸君#2416' がログインしました
+2025-09-11 13:41:33,711 [INFO] bot: 4個のスラッシュコマンドを同期しました。
+2025-09-11 13:50:54,615 [ERROR] discord.ui.view: Ignoring exception in view <View timeout=60 children=1> for item <TierSelect placeholder='アセンダントのティアを選択...' min_values=1 max_values=1 disabled=False id=None>
+Traceback (most recent call last):
+  File "/home/runner/workspace/valorant.py", line 114, in callback
+    await interaction.followup.send(
+  File "/home/runner/workspace/.pythonlibs/lib/python3.11/site-packages/discord/webhook/async_.py", line 1900, in send
+    data = await adapter.execute_webhook(
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/runner/workspace/.pythonlibs/lib/python3.11/site-packages/discord/webhook/async_.py", line 224, in request
+    raise NotFound(response, data)
+discord.errors.NotFound: 404 Not Found (error code: 10015): Unknown Webhook
+
+During handling of the above exception, another exception occurred:
+
+Traceback (most recent call last):
+  File "/home/runner/workspace/.pythonlibs/lib/python3.11/site-packages/discord/ui/view.py", line 552, in _scheduled_task
+    await item.callback(interaction)
+  File "/home/runner/workspace/valorant.py", line 123, in callback
+    await interaction.response.send_message(
+  File "/home/runner/workspace/.pythonlibs/lib/python3.11/site-packages/discord/interactions.py", line 1051, in send_message
+    response = await adapter.create_interaction_response(
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/runner/workspace/.pythonlibs/lib/python3.11/site-packages/discord/webhook/async_.py", line 224, in request
+    raise NotFound(response, data)
+discord.errors.NotFound: 404 Not Found (error code: 10062): Unknown interaction
+2025-09-11 13:52:16,859 [ERROR] discord.ui.view: Ignoring exception in view <View timeout=60 children=1> for item <TierSelect placeholder='アセンダントのティアを選択...' min_values=1 max_values=1 disabled=False id=None>
+Traceback (most recent call last):
+  File "/home/runner/workspace/valorant.py", line 114, in callback
+    await interaction.followup.send(
+  File "/home/runner/workspace/.pythonlibs/lib/python3.11/site-packages/discord/webhook/async_.py", line 1900, in send
+    data = await adapter.execute_webhook(
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/runner/workspace/.pythonlibs/lib/python3.11/site-packages/discord/webhook/async_.py", line 224, in request
+    raise NotFound(response, data)
+discord.errors.NotFound: 404 Not Found (error code: 10015): Unknown Webhook
+
+During handling of the above exception, another exception occurred:
+
+Traceback (most recent call last):
+  File "/home/runner/workspace/.pythonlibs/lib/python3.11/site-packages/discord/ui/view.py", line 552, in _scheduled_task
+    await item.callback(interaction)
+  File "/home/runner/workspace/valorant.py", line 123, in callback
+    await interaction.response.send_message(
+  File "/home/runner/workspace/.pythonlibs/lib/python3.11/site-packages/discord/interactions.py", line 1051, in send_message
+    response = await adapter.create_interaction_response(
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/runner/workspace/.pythonlibs/lib/python3.11/site-packages/discord/webhook/async_.py", line 224, in request
+    raise NotFound(response, data)
+discord.errors.NotFound: 404 Not Found (error code: 10062): Unknown interaction
+2025-09-11 13:54:59,803 [ERROR] discord.ui.view: Ignoring exception in view <View timeout=60 children=1> for item <TierSelect placeholder='シルバーのティアを選択...' min_values=1 max_values=1 disabled=False id=None>
+Traceback (most recent call last):
+  File "/home/runner/workspace/valorant.py", line 114, in callback
+    await interaction.followup.send(
+  File "/home/runner/workspace/.pythonlibs/lib/python3.11/site-packages/discord/webhook/async_.py", line 1900, in send
+    data = await adapter.execute_webhook(
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/runner/workspace/.pythonlibs/lib/python3.11/site-packages/discord/webhook/async_.py", line 224, in request
+    raise NotFound(response, data)
+discord.errors.NotFound: 404 Not Found (error code: 10015): Unknown Webhook
+
+During handling of the above exception, another exception occurred:
+
+Traceback (most recent call last):
+  File "/home/runner/workspace/.pythonlibs/lib/python3.11/site-packages/discord/ui/view.py", line 552, in _scheduled_task
+    await item.callback(interaction)
+  File "/home/runner/workspace/valorant.py", line 123, in callback
+    await interaction.response.send_message(
+  File "/home/runner/workspace/.pythonlibs/lib/python3.11/site-packages/discord/interactions.py", line 1051, in send_message
+    response = await adapter.create_interaction_response(
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/runner/workspace/.pythonlibs/lib/python3.11/site-packages/discord/webhook/async_.py", line 224, in request
+    raise NotFound(response, data)
+discord.errors.NotFound: 404 Not Found (error code: 10062): Unknown interaction
+2025-09-11 13:56:22,104 [INFO] __main__: ✅ プレフィックスコマンドを登録しました。
+2025-09-11 13:56:22,113 [INFO] __main__: ✅ Cog 'valorant' の読み込みに成功しました。
+2025-09-11 13:56:22,113 [INFO] discord.client: logging in using static token
+2025-09-11 13:56:24,525 [INFO] discord.gateway: Shard ID None has connected to Gateway (Session ID: 24150e454cb807f4386ee79cccad30df).
+2025-09-11 13:56:26,537 [INFO] bot: ボット '試作BOT幅丸君#2416' がログインしました
+2025-09-11 13:56:28,884 [INFO] bot: 4個のスラッシュコマンドを同期しました。
+2025-09-11 13:59:38,706 [INFO] __main__: ✅ プレフィックスコマンドを登録しました。
+2025-09-11 13:59:38,708 [INFO] __main__: ✅ Cog 'valorant' の読み込みに成功しました。
+2025-09-11 13:59:38,709 [INFO] discord.client: logging in using static token
+2025-09-11 13:59:39,329 [INFO] discord.gateway: Shard ID None has connected to Gateway (Session ID: a3270333e9249c1928986f457abc0846).
+2025-09-11 13:59:41,341 [INFO] bot: ボット '試作BOT幅丸君#2416' がログインしました
+2025-09-11 13:59:41,620 [INFO] bot: 4個のスラッシュコマンドを同期しました。
+2025-09-11 14:04:37,526 [INFO] __main__: ✅ プレフィックスコマンドを登録しました。
+2025-09-11 14:04:37,552 [INFO] __main__: ✅ Cog 'valorant' の読み込みに成功しました。
+2025-09-11 14:04:37,559 [INFO] discord.client: logging in using static token
+2025-09-11 14:04:38,321 [INFO] discord.gateway: Shard ID None has connected to Gateway (Session ID: 482c8b189006946e6e0b6f9a305ffc1c).
+2025-09-11 14:04:40,347 [INFO] bot: ボット '試作BOT幅丸君#2416' がログインしました
+2025-09-11 14:04:40,560 [INFO] bot: 4個のスラッシュコマンドを同期しました。
+2025-09-11 14:13:00,265 [INFO] __main__: ✅ プレフィックスコマンドを登録しました。
+2025-09-11 14:13:00,271 [INFO] __main__: ✅ Cog 'valorant' の読み込みに成功しました。
+2025-09-11 14:13:00,271 [INFO] discord.client: logging in using static token
+2025-09-11 14:13:00,950 [INFO] discord.gateway: Shard ID None has connected to Gateway (Session ID: c9b38688ff1be5e6f667f1014d9c7ab1).
+2025-09-11 14:13:02,962 [INFO] bot: ボット '試作BOT幅丸君#2416' がログインしました
+2025-09-11 14:13:03,214 [INFO] bot: 4個のスラッシュコマンドを同期しました。
+2025-09-11 14:14:56,049 [INFO] __main__: ✅ プレフィックスコマンドを登録しました。
+2025-09-11 14:14:56,057 [INFO] __main__: ✅ Cog 'valorant' の読み込みに成功しました。
+2025-09-11 14:14:56,057 [INFO] discord.client: logging in using static token
+2025-09-11 14:14:56,791 [INFO] discord.gateway: Shard ID None has connected to Gateway (Session ID: c83b6c6c90dfa5a562951cb87f043f44).
+2025-09-11 14:14:58,802 [INFO] bot: ボット '試作BOT幅丸君#2416' がログインしました
+2025-09-11 14:14:59,277 [INFO] bot: 4個のスラッシュコマンドを同期しました。
+2025-09-11 14:20:01,107 [INFO] __main__: ✅ プレフィックスコマンドを登録しました。
+2025-09-11 14:20:01,109 [INFO] __main__: ✅ Cog 'valorant' の読み込みに成功しました。
+2025-09-11 14:20:01,109 [INFO] discord.client: logging in using static token
+2025-09-11 14:20:01,707 [INFO] discord.gateway: Shard ID None has connected to Gateway (Session ID: ccf41d17db81af737ae8930ea7093409).
+2025-09-11 14:20:03,715 [INFO] bot: ボット '試作BOT幅丸君#2416' がログインしました
+2025-09-11 14:20:04,153 [INFO] bot: 4個のスラッシュコマンドを同期しました。
+2025-09-11 14:25:43,665 [INFO] __main__: ✅ プレフィックスコマンドを登録しました。
+2025-09-11 14:25:43,672 [INFO] __main__: ✅ Cog 'valorant' の読み込みに成功しました。
+2025-09-11 14:25:43,672 [INFO] discord.client: logging in using static token
+2025-09-11 14:25:44,453 [INFO] discord.gateway: Shard ID None has connected to Gateway (Session ID: c764dff0136051cc75027a0a049ea650).
+2025-09-11 14:25:46,478 [INFO] bot: ボット '試作BOT幅丸君#2416' がログインしました
+2025-09-11 14:25:46,728 [INFO] bot: 4個のスラッシュコマンドを同期しました。
+2025-09-12 00:48:59,768 [INFO] __main__: ✅ プレフィックスコマンドを登録しました。
+2025-09-12 00:48:59,771 [INFO] __main__: ✅ Cog 'valorant' の読み込みに成功しました。
+2025-09-12 00:48:59,771 [INFO] discord.client: logging in using static token
+2025-09-12 00:49:00,822 [INFO] discord.gateway: Shard ID None has connected to Gateway (Session ID: 32ad83366fc1c380516374de35cbf897).
+2025-09-12 00:49:02,848 [INFO] bot: ボット '試作BOT幅丸君#2416' がログインしました
+2025-09-12 00:49:03,379 [INFO] bot: 4個のスラッシュコマンドを同期しました。
+2025-09-12 01:05:35,713 [INFO] __main__: ✅ プレフィックスコマンドを登録しました。
+2025-09-12 01:05:35,716 [INFO] __main__: ✅ Cog 'valorant' の読み込みに成功しました。
+2025-09-12 01:05:35,717 [INFO] __main__: ✅ Keep-aliveサーバーを起動しました。
+2025-09-12 01:05:35,719 [INFO] discord.client: logging in using static token
+2025-09-12 01:05:35,727 [INFO] werkzeug: [31m[1mWARNING: This is a development server. Do not use it in a production deployment. Use a production WSGI server instead.[0m
+ * Running on all addresses (0.0.0.0)
+ * Running on http://127.0.0.1:8080
+ * Running on http://172.31.106.34:8080
+2025-09-12 01:05:35,727 [INFO] werkzeug: [33mPress CTRL+C to quit[0m
+2025-09-12 01:05:36,386 [INFO] discord.gateway: Shard ID None has connected to Gateway (Session ID: 5223b99d95daaf14819692acf8fe1b01).
+2025-09-12 01:05:36,686 [INFO] werkzeug: 172.31.106.34 - - [12/Sep/2025 01:05:36] "GET / HTTP/1.1" 200 -
+2025-09-12 01:05:38,391 [INFO] bot: ボット '試作BOT幅丸君#2416' がログインしました
+2025-09-12 01:05:38,598 [INFO] bot: 4個のスラッシュコマンドを同期しました。
+2025-09-12 01:05:43,340 [INFO] __main__: ✅ プレフィックスコマンドを登録しました。
+2025-09-12 01:05:43,343 [INFO] __main__: ✅ Cog 'valorant' の読み込みに成功しました。
+2025-09-12 01:05:43,344 [INFO] __main__: ✅ Keep-aliveサーバーを起動しました。
+2025-09-12 01:05:43,344 [INFO] discord.client: logging in using static token
+2025-09-12 01:05:43,979 [INFO] discord.gateway: Shard ID None has connected to Gateway (Session ID: 762971178fea9f10576d409630a972c7).
+2025-09-12 01:05:45,985 [INFO] bot: ボット '試作BOT幅丸君#2416' がログインしました
+2025-09-12 01:06:38,643 [INFO] bot: 4個のスラッシュコマンドを同期しました。
+2025-09-12 01:06:44,160 [INFO] werkzeug: 172.31.106.34 - - [12/Sep/2025 01:06:44] "GET / HTTP/1.1" 200 -
+2025-09-12 01:07:35,394 [INFO] werkzeug: 172.31.106.34 - - [12/Sep/2025 01:07:35] "HEAD / HTTP/1.1" 200 -
+2025-09-12 01:12:41,067 [INFO] werkzeug: 172.31.106.34 - - [12/Sep/2025 01:12:41] "HEAD / HTTP/1.1" 200 -
+2025-09-12 01:13:37,348 [INFO] __main__: ✅ プレフィックスコマンドを登録しました。
+2025-09-12 01:13:37,354 [INFO] __main__: ✅ Cog 'valorant' の読み込みに成功しました。
+2025-09-12 01:13:37,355 [INFO] __main__: ✅ Keep-aliveサーバーを起動しました。
+2025-09-12 01:13:37,355 [INFO] discord.client: logging in using static token
+2025-09-12 01:13:37,375 [INFO] werkzeug: [31m[1mWARNING: This is a development server. Do not use it in a production deployment. Use a production WSGI server instead.[0m
+ * Running on all addresses (0.0.0.0)
+ * Running on http://127.0.0.1:5000
+ * Running on http://172.31.106.34:5000
+2025-09-12 01:13:37,375 [INFO] werkzeug: [33mPress CTRL+C to quit[0m
+2025-09-12 01:13:38,019 [INFO] discord.gateway: Shard ID None has connected to Gateway (Session ID: c81c39c8f4c10ac38d1c5a7ce15f32ea).
+2025-09-12 01:13:40,025 [INFO] bot: ボット '試作BOT幅丸君#2416' がログインしました
+2025-09-12 01:13:40,409 [INFO] bot: 4個のスラッシュコマンドを同期しました。
+2025-09-12 01:14:39,257 [INFO] werkzeug: 172.31.106.34 - - [12/Sep/2025 01:14:39] "GET / HTTP/1.1" 200 -
+2025-09-12 01:14:39,425 [INFO] werkzeug: 172.31.106.34 - - [12/Sep/2025 01:14:39] "GET / HTTP/1.1" 200 -
+2025-09-12 01:15:01,040 [INFO] __main__: ✅ プレフィックスコマンドを登録しました。
+2025-09-12 01:15:01,042 [INFO] __main__: ✅ Cog 'valorant' の読み込みに成功しました。
+2025-09-12 01:15:01,043 [INFO] __main__: ✅ Keep-aliveサーバーを起動しました。
+2025-09-12 01:15:01,043 [INFO] discord.client: logging in using static token
+2025-09-12 01:15:01,765 [INFO] discord.gateway: Shard ID None has connected to Gateway (Session ID: 42a1ac203fe37c9bb5686820f2cf75e4).
+2025-09-12 01:15:03,776 [INFO] bot: ボット '試作BOT幅丸君#2416' がログインしました
+2025-09-12 01:15:04,032 [INFO] bot: 4個のスラッシュコマンドを同期しました。
+2025-09-12 01:18:03,994 [INFO] werkzeug: 172.31.106.34 - - [12/Sep/2025 01:18:03] "GET / HTTP/1.1" 200 -
+2025-09-12 01:20:38,321 [ERROR] discord.app_commands.tree: Ignoring exception in command 'list'
+Traceback (most recent call last):
+  File "/home/runner/workspace/.pythonlibs/lib/python3.11/site-packages/discord/app_commands/commands.py", line 858, in _do_call
+    return await self._callback(self.binding, interaction, **params)  # type: ignore
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/runner/workspace/valorant.py", line 247, in list_players
+    return await interaction.response.send_message("❌ まずVCに参加してください。",
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/runner/workspace/.pythonlibs/lib/python3.11/site-packages/discord/interactions.py", line 1051, in send_message
+    response = await adapter.create_interaction_response(
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/runner/workspace/.pythonlibs/lib/python3.11/site-packages/discord/webhook/async_.py", line 224, in request
+    raise NotFound(response, data)
+discord.errors.NotFound: 404 Not Found (error code: 10062): Unknown interaction
+
+The above exception was the direct cause of the following exception:
+
+Traceback (most recent call last):
+  File "/home/runner/workspace/.pythonlibs/lib/python3.11/site-packages/discord/app_commands/tree.py", line 1297, in _call
+    await command._invoke_with_namespace(interaction, namespace)
+  File "/home/runner/workspace/.pythonlibs/lib/python3.11/site-packages/discord/app_commands/commands.py", line 884, in _invoke_with_namespace
+    return await self._do_call(interaction, transformed_values)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/runner/workspace/.pythonlibs/lib/python3.11/site-packages/discord/app_commands/commands.py", line 877, in _do_call
+    raise CommandInvokeError(self, e) from e
+discord.app_commands.errors.CommandInvokeError: Command 'list' raised an exception: NotFound: 404 Not Found (error code: 10062): Unknown interaction
+2025-09-12 01:20:47,415 [ERROR] discord.app_commands.tree: Ignoring exception in command 'rank'
+Traceback (most recent call last):
+  File "/home/runner/workspace/.pythonlibs/lib/python3.11/site-packages/discord/app_commands/commands.py", line 858, in _do_call
+    return await self._callback(self.binding, interaction, **params)  # type: ignore
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/runner/workspace/valorant.py", line 428, in rank_set_panel
+    await interaction.response.send_message(embed=embed,
+  File "/home/runner/workspace/.pythonlibs/lib/python3.11/site-packages/discord/interactions.py", line 1051, in send_message
+    response = await adapter.create_interaction_response(
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/runner/workspace/.pythonlibs/lib/python3.11/site-packages/discord/webhook/async_.py", line 224, in request
+    raise NotFound(response, data)
+discord.errors.NotFound: 404 Not Found (error code: 10062): Unknown interaction
+
+The above exception was the direct cause of the following exception:
+
+Traceback (most recent call last):
+  File "/home/runner/workspace/.pythonlibs/lib/python3.11/site-packages/discord/app_commands/tree.py", line 1297, in _call
+    await command._invoke_with_namespace(interaction, namespace)
+  File "/home/runner/workspace/.pythonlibs/lib/python3.11/site-packages/discord/app_commands/commands.py", line 884, in _invoke_with_namespace
+    return await self._do_call(interaction, transformed_values)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/runner/workspace/.pythonlibs/lib/python3.11/site-packages/discord/app_commands/commands.py", line 877, in _do_call
+    raise CommandInvokeError(self, e) from e
+discord.app_commands.errors.CommandInvokeError: Command 'rank' raised an exception: NotFound: 404 Not Found (error code: 10062): Unknown interaction
+2025-09-12 01:20:50,649 [ERROR] discord.ui.view: Ignoring exception in view <RankRoleView timeout=None children=9> for item <Button style=<ButtonStyle.secondary: 2> url=None disabled=False label='アイアン' emoji=None row=0 sku_id=None id=None>
+Traceback (most recent call last):
+  File "/home/runner/workspace/.pythonlibs/lib/python3.11/site-packages/discord/ui/view.py", line 552, in _scheduled_task
+    await item.callback(interaction)
+  File "/home/runner/workspace/valorant.py", line 123, in rank_button_callback
+    await interaction.response.send_message("下のプルダウンから詳細なランクを選択してください。",
+  File "/home/runner/workspace/.pythonlibs/lib/python3.11/site-packages/discord/interactions.py", line 1051, in send_message
+    response = await adapter.create_interaction_response(
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/runner/workspace/.pythonlibs/lib/python3.11/site-packages/discord/webhook/async_.py", line 224, in request
+    raise NotFound(response, data)
+discord.errors.NotFound: 404 Not Found (error code: 10062): Unknown interaction
