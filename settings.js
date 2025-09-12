@@ -1,5 +1,6 @@
-const { saveSettings } = require("./settings");
-const { SettingsView } = require("./components/settingsView"); 
+const { SlashCommandBuilder, PermissionFlagsBits } = require('discord.js');
+const { SettingsView } = require('../components/settingsView');
+
 module.exports = {
     data: new SlashCommandBuilder()
         .setName('settings')
