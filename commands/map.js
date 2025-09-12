@@ -9,7 +9,7 @@ module.exports = {
     data: new SlashCommandBuilder()
         .setName('map')
         .setDescription('VALORANTのマップ抽選するためのパネルを表示します。'),
-    async execute(interaction, client) {
+    async execute(interaction) {
         if (interaction.type === InteractionType.MessageComponent) {
             const mapView = new MapView();
             mapView.bannedMaps = interaction.message.embeds[0].fields[1].value.split('\n').map(s => s.replace('🚫 ', ''));

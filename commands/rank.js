@@ -7,7 +7,7 @@ module.exports = {
         .setName('rank')
         .setDescription('自分にランクのロールを付与するためのパネルを表示します。(管理者のみ設置可能)')
         .setDefaultMemberPermissions(PermissionFlagsBits.ManageRoles),
-    async execute(interaction, client) {
+    async execute(interaction) {
         if (interaction.type === InteractionType.MessageComponent) {
             const member = interaction.member;
             const guild = interaction.guild;

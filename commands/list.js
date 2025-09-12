@@ -1,11 +1,11 @@
-const { SlashCommandBuilder, EmbedBuilder, Collection } = require('discord.js');
+const { SlashCommandBuilder, EmbedBuilder } = require('discord.js');
 const { getPlayerRank } = require('../utils/rank');
 
 module.exports = {
     data: new SlashCommandBuilder()
         .setName('list')
         .setDescription('VCの参加者リストを表示し、ロビーを作成します。'),
-    async execute(interaction, client) {
+    async execute(interaction) {
         if (!interaction.member.voice.channel) {
             return interaction.reply({ content: "❌ まずVCに参加してください。", ephemeral: true });
         }
@@ -13,7 +13,7 @@ module.exports = {
         if (players.size === 0) {
             return interaction.reply({ content: "❌ VCに誰もいません。", ephemeral: true });
         }
-        client.lobbies.set(interaction.guild.id, {
+        interaction.client.lobbies.set(interaction.guild.id, {
             players: players.map(m => m),
             spectator: null,
             combinations: []

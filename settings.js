@@ -1,29 +1,17 @@
-const fs = require('node:fs');
-
-const SETTINGS_FILE = 'settings.json';
-
-function loadSettings() {
-    try {
-        if (fs.existsSync(SETTINGS_FILE)) {
-            const data = fs.readFileSync(SETTINGS_FILE, 'utf-8');
-            return JSON.parse(data);
-        }
-        return {};
-    } catch (error) {
-        console.error('Failed to load settings:', error);
-        return {};
-    }
-}
-
-function saveSettings(settings) {
-    try {
-        fs.writeFileSync(SETTINGS_FILE, JSON.stringify(settings, null, 4));
-    } catch (error) {
-        console.error('Failed to save settings:', error);
-    }
-}
+const { SlashCommandBuilder, PermissionFlagsBits } = require('discord.js');
+const { SettingsView } = require('../components/settingsView');
 
 module.exports = {
-    loadSettings,
-    saveSettings
+    data: new SlashCommandBuilder()
+        .setName('settings')
+        .setDescription('通話開始通知の設定を行います。')
+        .setDefaultMemberPermissions(PermissionFlagsBits.Administrator),
+
+    async execute(interaction) {
+        await interaction.reply({
+            content: "通話開始通知の設定を行います。",
+            components: await new SettingsView(interaction.guild).createComponents(),
+            ephemeral: true,
+        });
+    },
 };
