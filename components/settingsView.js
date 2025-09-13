@@ -49,8 +49,8 @@ class SettingsView {
             .setLabel('設定を初期化')
             .setStyle(ButtonStyle.Danger);
 
-        const textChannelRow = new ActionRowBuilder().addComponents(textSelectMenu);
-        const voiceChannelRow = new ActionRowRowBuilder().addComponents(voiceSelectMenu);
+        const textChannelRow = new ActionRowBuilder().addComponents(textSelectMenu);// components/settingsView.js
+        const voiceChannelRow = new ActionRowBuilder().addComponents(voiceSelectMenu);
         const buttonRow = new ActionRowBuilder().addComponents(saveButton, resetButton); // 2つのボタンを同じ行に配置
 
         return [textChannelRow, voiceChannelRow, buttonRow];
