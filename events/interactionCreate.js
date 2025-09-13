@@ -13,8 +13,6 @@ module.exports = {
         }
 
         try {
-            // ★★★★★ 修正点 ★★★★★
-            // ここで client を渡すのが非常に重要です！
             await command.execute(interaction, client);
         } catch (error) {
             console.error(`Error executing ${interaction.commandName}`);

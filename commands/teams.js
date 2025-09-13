@@ -46,7 +46,86 @@ module.exports = {
             }
             if (patternNumber < 1 || patternNumber > lobby.combinations.length) {
                 return interaction.reply({ content: "❌ 無効なパターン番号です。", ephemeral: true });
+            }const { SlashCommandBuilder, EmbedBuilder } = require('discord.js');
+            const { getPlayerRank } = require('../utils/rank');
+            
+            // 組み合わせを計算する関数
+            function getCombinations(arr, k) {
+                const combinations = [];
+                function generate(start, currentCombo) {
+                    if (currentCombo.length === k) {
+                        combinations.push([...currentCombo]);
+                        return;
+                    }
+                    for (let i = start; i < arr.length; i++) {
+                        currentCombo.push(arr[i]);
+                        generate(i + 1, currentCombo);
+                        currentCombo.pop();
+                    }
+                }
+                generate(0, []);
+                return combinations;
             }
+            
+            module.exports = {
+                data: new SlashCommandBuilder()
+                    .setName('teams')
+                    .setDescription('参加者をランクに基づいて2チームに分けます。')
+                    .addIntegerOption(option =>
+                        option.setName('exclude_number')
+                            .setDescription('除外したい参加者の番号')
+                            .setRequired(false)
+                    )
+                    .addIntegerOption(option =>
+                        option.setName('pattern_number')
+                            .setDescription('表示したいチーム分けパターンの番号')
+                            .setRequired(false)
+                    ),
+                async execute(interaction) {
+                    const client = interaction.client;
+                    const guildId = interaction.guild.id;
+                    const excludeNumber = interaction.options.getInteger('exclude_number');
+                    const patternNumber = interaction.options.getInteger('pattern_number');
+            
+                    if (patternNumber !== null) {
+                        const lobby = client.lobbies.get(guildId);
+                        if (!lobby || !lobby.combinations.length) {
+                            return interaction.reply({ content: "❌ パターンを表示するには、先に`/list`と`/teams`で計算を実行してください。", ephemeral: true });
+                        }
+                        if (patternNumber < 1 || patternNumber > lobby.combinations.length) {
+                            return interaction.reply({ content: "❌ 無効なパターン番号です。", ephemeral: true });
+                        }
+                        const combo = lobby.combinations[patternNumber - 1];
+                        const embed = new EmbedBuilder()
+                            .setTitle(`⚔️ チーム分け結果 (パターン ${patternNumber}) ⚔️`)
+                            .setColor(0xff4655)
+                            .setDescription(`**スコア差: ${combo.score_diff}**`)
+                            .addFields(
+                                { name: "アタッカー側", value: combo.team_a.map(p => `\`${p.member.displayName}\``).join('\n'), inline: true },
+                                { name: "ディフェンダー側", value: combo.team_b.map(p => `\`${p.member.displayName}\``).join('\n'), inline: true }
+                            );
+                        if (lobby.spectator) {
+                            embed.addFields({ name: "👁️ 観戦者", value: `\`${lobby.spectator.displayName}\``, inline: false });
+                        }
+                        await interaction.reply({ embeds: [embed] });
+                        client.lobbies.delete(guildId);
+                        return;
+                    }
+            
+                    let players;
+                    let spectator = null;
+                    if (client.lobbies.has(guildId)) {
+                        players = [...client.lobbies.get(guildId).players];
+                        if (excludeNumber !== null) {
+                            if (excludeNumber < 1 || excludeNumber > players.length) {
+                                return interaction.reply({ content: "❌ 無効な番号です。", ephemeral: true });
+                            }
+                            spectator = players.splice(excludeNumber - 1, 1)[0];
+                            client.lobbies.get(guildId).spectator = spectator;
+                        }
+                    }
+            
+            
             const combo = lobby.combinations[patternNumber - 1];
             const embed = new EmbedBuilder()
                 .setTitle(`⚔️ チーム分け結果 (パターン ${patternNumber}) ⚔️`)
