@@ -1,6 +1,7 @@
 const { SlashCommandBuilder, EmbedBuilder } = require('discord.js');
 const { getPlayerRank } = require('../utils/rank');
 
+// 組み合わせを計算する関数 (変更なし)
 function getCombinations(arr, k) {
     const combinations = [];
     function generate(start, currentCombo) {
@@ -33,6 +34,7 @@ module.exports = {
                 .setRequired(false)
         ),
     async execute(interaction) {
+        // --- pattern_number が指定されたときの処理 (変更なし) ---
         const guildId = interaction.guild.id;
         const excludeNumber = interaction.options.getInteger('exclude_number');
         const patternNumber = interaction.options.getInteger('pattern_number');
@@ -62,6 +64,7 @@ module.exports = {
             return;
         }
 
+        // --- チーム分け計算の処理 ---
         let players;
         let spectator = null;
         if (interaction.client.lobbies.has(guildId)) {
@@ -74,23 +77,28 @@ module.exports = {
                 interaction.client.lobbies.get(guildId).spectator = spectator;
             }
         } else {
-            if (excludeNumber !== null) {
+             if (excludeNumber !== null) {
                 return interaction.reply({ content: "❌ 番号指定での除外には`/list`の実行が必要です。", ephemeral: true });
             }
             if (!interaction.member.voice.channel) {
                 return interaction.reply({ content: "❌ `/list`を先に実行するか、VCに参加してください。", ephemeral: true });
             }
-            players = interaction.member.voice.channel.members.filter(m => !m.user.bot);
-            if (players.size < 2 || players.size > 10 || players.size % 2 !== 0) {
-                return interaction.reply({ content: `❌ 直接実行はVC人数が2〜10人の偶数の場合のみです。(現在${players.size}人)`, ephemeral: true });
+            const vcMembers = interaction.member.voice.channel.members.filter(m => !m.user.bot);
+            if (vcMembers.size < 2 || vcMembers.size > 10 || vcMembers.size % 2 !== 0) {
+                return interaction.reply({ content: `❌ 直接実行はVC人数が2〜10人の偶数の場合のみです。(現在${vcMembers.size}人)`, ephemeral: true });
             }
-            players = players.map(m => m);
+            players = vcMembers.map(m => m);
             interaction.client.lobbies.set(guildId, { players, spectator: null, combinations: [] });
         }
 
         await interaction.deferReply();
-        const rankedPlayers = players.map(p => ({ member: p, rank: getPlayerRank(p).value }));
 
+        // ★★★★★ ここを修正 ★★★★★
+        // getPlayerRank(p) は { score: 100, ... } のようなオブジェクトを返すので、
+        // .score プロパティを指定して数値を取得します。
+        const rankedPlayers = players.map(p => ({ member: p, rank: getPlayerRank(p).score }));
+        
+        // --- 10人の時の最適な組み合わせ計算 (変更なし) ---
         if (players.length === 10) {
             const totalScore = rankedPlayers.reduce((sum, p) => sum + p.rank, 0);
             let minDiff = Infinity;
@@ -122,6 +130,7 @@ module.exports = {
             embed.addFields({ name: "コマンド例", value: "`/teams pattern_number:1` で結果を表示してください。" });
             await interaction.followUp({ embeds: [embed] });
         } else {
+            // --- 10人未満の時の簡易的なチーム分け (変更なし) ---
             rankedPlayers.sort((a, b) => b.rank - a.rank);
             const teamA = [], teamB = [];
             let scoreA = 0, scoreB = 0;
