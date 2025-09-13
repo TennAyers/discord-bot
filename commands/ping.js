@@ -5,20 +5,12 @@ module.exports = {
         .setName('ping')
         .setDescription('Ping値を計測します'),
 
-    // ★★★★★ 修正点 ★★★★★
-    // 引数の順番を (interaction, client) に統一します
-    async execute(interaction, client) {
-        const sent = await interaction.reply({
-            content: `Pinging...`,
-            ephemeral: true,
-            fetchReply: true
-        });
-
-        const apiLatency = Math.round(client.ws.ping);
-        const botLatency = sent.createdTimestamp - interaction.createdTimestamp;
-
-        await interaction.editReply({
-            content: `Pong! 🏓\nAPIレイテンシ: **${apiLatency}**ms 🛰️\nボットの応答速度: **${botLatency}**ms 🤖`
-        });
+    async execute(interaction) {
+        // clientオブジェクトはinteractionから取得します
+        const client = interaction.client;
+        const msg = await interaction.reply({ content: `計算中...`, ephemeral: true, fetchReply: true });
+        
+        const latency = msg.createdTimestamp - interaction.createdTimestamp;
+        await interaction.editReply({ content: `Pong! 応答速度: ${latency}ms, APIレイテンシ: ${Math.round(client.ws.ping)}ms 🛰️`});
     },
 };
