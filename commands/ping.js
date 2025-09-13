@@ -5,21 +5,19 @@ module.exports = {
         .setName('ping')
         .setDescription('Ping値を計測します'),
 
-    // 引数の順番を(interaction, client)にするのが一般的です
-    async execute(interaction, client) { 
-        // 1. 最初の返信をする（この時点の時刻を記録する）
-        const sent = await interaction.reply({ 
-            content: `Pinging...`, 
+    // ★★★★★ 修正点 ★★★★★
+    // 引数の順番を (interaction, client) に統一します
+    async execute(interaction, client) {
+        const sent = await interaction.reply({
+            content: `Pinging...`,
             ephemeral: true,
-            fetchReply: true // 送信したメッセージの情報を取得するために必要
+            fetchReply: true
         });
 
-        // 2. APIレイテンシとボットの応答速度を計算
         const apiLatency = Math.round(client.ws.ping);
         const botLatency = sent.createdTimestamp - interaction.createdTimestamp;
 
-        // 3. 結果を編集して表示
-        await interaction.editReply({ 
+        await interaction.editReply({
             content: `Pong! 🏓\nAPIレイテンシ: **${apiLatency}**ms 🛰️\nボットの応答速度: **${botLatency}**ms 🤖`
         });
     },
