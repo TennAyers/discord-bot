@@ -16,8 +16,11 @@ const client = new Client({
 
 client.commands = new Collection();
 client.lobbies = new Collection();
+// ★★★★★ 修正点 ★★★★★
+// clientオブジェクトにsettingsプロパティを追加し、初期化します。
+client.settings = require('../settings').loadSettings();
 
-client.settings = new Collection(); // ← この行を追加！
+
 //-----------コマンドを読み込む--------------------------
 const slashcommandsPath = path.join(__dirname, 'commands');
 const slashcommandFiles = fs.readdirSync(slashcommandsPath).filter(file => file.endsWith('.js'));
@@ -45,45 +48,35 @@ for (const file of eventsFiles) {
     } else {
         client.on(event.name, (...args) => event.execute(...args, client));
     }
-    console.log(`-> [Loaded Event] ${event.name}`);
 }
 
 //-----------インタラクションを処理する--------------------------
 client.on(Events.InteractionCreate, async interaction => {
-    if (interaction.isChatInputCommand()) {
-        const command = client.commands.get(interaction.commandName);
-        if (!command) {
-            console.error(`No command matching ${interaction.commandName} was found.`);
-            return;
-        }
-        try {
-            // ここでinteractionのみを渡す
-            await command.execute(interaction);
-        } catch (error) {
-            console.error(error);
-            if (interaction.replied || interaction.deferred) {
-                await interaction.followUp({ content: 'コマンドの実行中にエラーが発生しました。', ephemeral: true });
-            } else {
-                await interaction.reply({ content: 'コマンドの実行中にエラーが発生しました。', ephemeral: true });
-            }
-        }
+    // スラッシュコマンド以外のインタラクション（ボタンなど）はここで処理しない
+    if (!interaction.isChatInputCommand()) return;
+
+    const command = interaction.client.commands.get(interaction.commandName);
+
+    if (!command) {
+        console.error(`No command matching ${interaction.commandName} was found.`);
+        return;
     }
-});
 
-
-client.once(Events.ClientReady, async c => {
-    console.log(`Ready! Logged in as ${c.user.tag}`);
     try {
-        await client.application.commands.set(client.commands.map(cmd => cmd.data));
-        console.log(`Successfully reloaded ${client.commands.size} application (/) commands.`);
+        // ★★★★★ 修正点 ★★★★★
+        // ここで client を渡すようにします。
+        // interaction.client から client を取得できるので、それを使います。
+        await command.execute(interaction);
     } catch (error) {
-        console.error('Failed to reload application (/) commands:', error);
+        console.error(`Error executing ${interaction.commandName}`);
+        console.error(error);
+        if (interaction.replied || interaction.deferred) {
+            await interaction.followUp({ content: 'コマンドの実行中にエラーが発生しました。', ephemeral: true });
+        } else {
+            await interaction.reply({ content: 'コマンドの実行中にエラーが発生しました。', ephemeral: true });
+        }
     }
-    const activity = {
-        type: ActivityType.Watching,
-        name: "サーバーを監視中"
-    };
-    client.user.setPresence({ activities: [activity], status: 'online' });
 });
+
 
 client.login(process.env.TOKEN);
