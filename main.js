@@ -1,4 +1,4 @@
-const { Client, Collection, Events, GatewayIntentBits, ActivityType } = require('discord.js');
+const { Client, Collection, Events, GatewayIntentBits } = require('discord.js');
 const fs = require('node:fs');
 const path = require('node:path');
 require('dotenv').config();
@@ -16,23 +16,20 @@ const client = new Client({
 
 client.commands = new Collection();
 client.lobbies = new Collection();
-// ★★★★★ 修正点 ★★★★★
-// ファイルパスを '../settings' から './settings' に修正しました。
 client.settings = require('./settings').loadSettings();
 
-
 //-----------コマンドを読み込む--------------------------
-const slashcommandsPath = path.join(__dirname, 'commands');
-const slashcommandFiles = fs.readdirSync(slashcommandsPath).filter(file => file.endsWith('.js'));
+const commandsPath = path.join(__dirname, 'commands');
+const commandFiles = fs.readdirSync(commandsPath).filter(file => file.endsWith('.js'));
 
-for (const file of slashcommandFiles) {
-    const slashfilePath = path.join(slashcommandsPath, file);
-    const command = require(slashfilePath);
+for (const file of commandFiles) {
+    const filePath = path.join(commandsPath, file);
+    const command = require(filePath);
     if ('data' in command && 'execute' in command) {
         client.commands.set(command.data.name, command);
         console.log(`-> [Loaded Command] ${command.data.name}`);
     } else {
-        console.log(`[WARNING] The command at ${slashfilePath} is missing a required "data" or "execute" property.`);
+        console.log(`[WARNING] The command at ${filePath} is missing a required "data" or "execute" property.`);
     }
 }
 
@@ -41,8 +38,8 @@ const eventsPath = path.join(__dirname, 'events');
 const eventsFiles = fs.readdirSync(eventsPath).filter(file => file.endsWith('.js'));
 
 for (const file of eventsFiles) {
-    const eventfilePath = path.join(eventsPath, file);
-    const event = require(eventfilePath);
+    const filePath = path.join(eventsPath, file);
+    const event = require(filePath);
     if (event.once) {
         client.once(event.name, (...args) => event.execute(...args, client));
     } else {
@@ -50,33 +47,9 @@ for (const file of eventsFiles) {
     }
 }
 
-//-----------インタラクションを処理する--------------------------
-client.on(Events.InteractionCreate, async interaction => {
-    // スラッシュコマンド以外のインタラクション（ボタンなど）は、
-    // 各コマンドファイル内のコレクターで処理するため、ここでは何もしない。
-    if (!interaction.isChatInputCommand()) return;
-
-    const command = interaction.client.commands.get(interaction.commandName);
-
-    if (!command) {
-        console.error(`No command matching ${interaction.commandName} was found.`);
-        return;
-    }
-
-    try {
-        // interaction を渡すだけで、コマンド側で interaction.client を使えます。
-        await command.execute(interaction);
-    } catch (error) {
-        console.error(`Error executing ${interaction.commandName}`);
-        console.error(error);
-        if (interaction.replied || interaction.deferred) {
-            await interaction.followUp({ content: 'コマンドの実行中にエラーが発生しました。', ephemeral: true });
-        } else {
-            await interaction.reply({ content: 'コマンドの実行中にエラーが発生しました。', ephemeral: true });
-        }
-    }
-});
-
+// ★★★★★ 修正点 ★★★★★
+// ここにあった client.on(Events.InteractionCreate, ...) の処理を削除しました。
+// イベント処理は events/interactionCreate.js に一本化します。
 
 client.login(process.env.TOKEN);
 

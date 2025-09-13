@@ -2,10 +2,11 @@ const { Events } = require('discord.js');
 
 module.exports = {
     name: Events.InteractionCreate,
-    async execute(interaction, client) { // clientを受け取っていることを確認
+    async execute(interaction) {
+        // スラッシュコマンドでなければ、ここで処理を終了
         if (!interaction.isChatInputCommand()) return;
 
-        const command = client.commands.get(interaction.commandName);
+        const command = interaction.client.commands.get(interaction.commandName);
 
         if (!command) {
             console.error(`No command matching ${interaction.commandName} was found.`);
@@ -13,7 +14,8 @@ module.exports = {
         }
 
         try {
-            await command.execute(interaction, client);
+            // 対応するコマンドのexecuteを実行
+            await command.execute(interaction);
         } catch (error) {
             console.error(`Error executing ${interaction.commandName}`);
             console.error(error);
