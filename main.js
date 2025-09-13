@@ -17,8 +17,8 @@ const client = new Client({
 client.commands = new Collection();
 client.lobbies = new Collection();
 // ★★★★★ 修正点 ★★★★★
-// clientオブジェクトにsettingsプロパティを追加し、初期化します。
-client.settings = require('../settings').loadSettings();
+// ファイルパスを '../settings' から './settings' に修正しました。
+client.settings = require('./settings').loadSettings();
 
 
 //-----------コマンドを読み込む--------------------------
@@ -52,7 +52,8 @@ for (const file of eventsFiles) {
 
 //-----------インタラクションを処理する--------------------------
 client.on(Events.InteractionCreate, async interaction => {
-    // スラッシュコマンド以外のインタラクション（ボタンなど）はここで処理しない
+    // スラッシュコマンド以外のインタラクション（ボタンなど）は、
+    // 各コマンドファイル内のコレクターで処理するため、ここでは何もしない。
     if (!interaction.isChatInputCommand()) return;
 
     const command = interaction.client.commands.get(interaction.commandName);
@@ -63,9 +64,7 @@ client.on(Events.InteractionCreate, async interaction => {
     }
 
     try {
-        // ★★★★★ 修正点 ★★★★★
-        // ここで client を渡すようにします。
-        // interaction.client から client を取得できるので、それを使います。
+        // interaction を渡すだけで、コマンド側で interaction.client を使えます。
         await command.execute(interaction);
     } catch (error) {
         console.error(`Error executing ${interaction.commandName}`);
@@ -80,3 +79,4 @@ client.on(Events.InteractionCreate, async interaction => {
 
 
 client.login(process.env.TOKEN);
+
