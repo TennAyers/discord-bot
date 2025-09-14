@@ -89,19 +89,11 @@ module.exports = {
             if (vcMembers.size < 2 || vcMembers.size > 10 || vcMembers.size % 2 !== 0) {
                 return interaction.reply({ content: `❌ 直接実行はVC人数が2〜10人の偶数の場合のみです。(現在${vcMembers.size}人)`, ephemeral: true });
             }
-<<<<<<< HEAD
-            players = vcMembers.map(m => m);
-=======
             players = Array.from(vcMembers.values());
->>>>>>> 380b325019f3fe37fe919be09bb6a7b92e586e48
             client.lobbies.set(guildId, { players, spectator: null, combinations: [] });
         }
 
         await interaction.deferReply();
-<<<<<<< HEAD
-        const rankedPlayers = players.map(p => ({ member: p, rank: getPlayerRank(p).score }));
-=======
->>>>>>> 380b325019f3fe37fe919be09bb6a7b92e586e48
 
         // ▼▼▼ ここが修正箇所 ▼▼▼
         // プレイヤーの配列に不正な値(undefinedなど)が混入していてもエラーにならないように、フィルターを強化
