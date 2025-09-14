@@ -1,11 +1,7 @@
 const { SlashCommandBuilder, EmbedBuilder } = require('discord.js');
 const { getPlayerRank } = require('../utils/rank');
 
-<<<<<<< HEAD
-// 組み合わせを計算する関数
-=======
 // 渡された配列からk個の要素を選ぶすべての組み合わせを生成する関数
->>>>>>> 380b325019f3fe37fe919be09bb6a7b92e586e48
 function getCombinations(arr, k) {
     const combinations = [];
     function generate(start, currentCombo) {
