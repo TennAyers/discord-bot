@@ -1,4 +1,5 @@
-const { SlashCommandBuilder, EmbedBuilder, PermissionFlagsBits, InteractionType } = require('discord.js');
+// ↓ MessageFlags を discord.js からインポートする
+const { SlashCommandBuilder, EmbedBuilder, PermissionFlagsBits, InteractionType, MessageFlags } = require('discord.js');
 const { RankRoleView, TierSelectView } = require('../components/rankRoleView');
 const { RANK_CATEGORIES, RANK_ROLES } = require('../utils/constants');
 
@@ -14,7 +15,15 @@ module.exports = {
             if (interaction.customId.startsWith('rank_category_')) {
                 const rankCategory = interaction.customId.split('_').pop();
                 const view = new TierSelectView(rankCategory);
-                await interaction.reply({ content: "下のプルダウンから詳細なランクを選択してください。", components: [view], ephemeral: true });
+                
+                // ▼▼▼ ephemeral の書き方を修正 ▼▼▼
+                await interaction.reply({ 
+                    content: "下のプルダウンから詳細なランクを選択してください。", 
+                    components: [view], 
+                    flags: MessageFlags.Ephemeral // ephemeral: true から変更
+                });
+                // ▲▲▲ ここまで ▲▲▲
+
             } else if (interaction.customId === 'tier_select') {
                 await interaction.deferReply({ ephemeral: true });
                 const selectedRoleName = interaction.values[0];
