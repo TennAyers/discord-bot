@@ -8,6 +8,7 @@ module.exports = {
         .setDescription('自分にランクのロールを付与するためのパネルを表示します。(管理者のみ設置可能)')
         .setDefaultMemberPermissions(PermissionFlagsBits.ManageRoles),
     async execute(interaction, client) {
+        // interaction.type を isMessageComponent() で判定する方が新しい書き方です
         if (interaction.isMessageComponent()) {
             const member = interaction.member;
             const guild = interaction.guild;
@@ -16,8 +17,9 @@ module.exports = {
                 const view = new TierSelectView(rankCategory);
                 await interaction.reply({ 
                     content: "下のプルダウンから詳細なランクを選択してください。", 
-                    // TierSelectViewが持つ部品を直接指定する
+                    // viewインスタンスが持つ component プロパティを指定します
                     components: [view.component], 
+                    // ephemeralの書き方を新しいものに修正
                     flags: MessageFlags.Ephemeral
                 });
             } else if (interaction.customId === 'tier_select') {
@@ -46,13 +48,13 @@ module.exports = {
                     await interaction.followUp({ content: "❌ BOTにあなたへロールを付与する権限がありません。", ephemeral: true });
                 }
             }
-        } else {
+        } else { // スラッシュコマンドの場合
             const embed = new EmbedBuilder()
                 .setTitle("💎 ランク設定")
                 .setDescription("下のボタンから自分のランクを選択してください。")
                 .setColor(0x800080);
             const view = new RankRoleView();
-            // RankRoleViewが持つ部品の配列を渡す
+            // viewインスタンスが持つ components プロパティ(配列)を指定します
             await interaction.reply({ embeds: [embed], components: view.components });
         }
     },

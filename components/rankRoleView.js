@@ -1,23 +1,23 @@
 const { ActionRowBuilder, ButtonBuilder, ButtonStyle, StringSelectMenuBuilder } = require('discord.js');
 const { RANK_CATEGORIES } = require('../utils/constants');
 
-// RankRoleViewは、ActionRowBuilderを継承するのではなく、
-// ボタンが並んだActionRowBuilderの配列を「作成する」クラスに変更します。
+// ActionRowBuilderを継承(extends)するのをやめます。
 class RankRoleView {
     constructor() {
-        this.components = []; // このプロパティに完成した部品（ActionRow）を格納する
+        // 代わりに、完成した部品(ActionRow)を格納する配列を持ちます。
+        this.components = [];
         this.updateComponents();
     }
 
     updateComponents() {
-        this.components = []; // 一旦リセット
+        this.components = []; // 配列を初期化
         const categories = Object.keys(RANK_CATEGORIES);
-        const maxButtonsPerRow = 5;
+        const maxButtonsPerRow = 5; // 1行あたりの最大ボタン数
 
-        // カテゴリの数に応じて、必要な数の行（ActionRowBuilder）を作成
+        // カテゴリの数に応じて、行(ActionRowBuilder)を必要なだけ作成します
         for (let i = 0; i < categories.length; i += maxButtonsPerRow) {
             const row = new ActionRowBuilder();
-            // 各行にボタンを5つまで追加
+            // 5個ずつボタンを切り出して行に追加します
             categories.slice(i, i + maxButtonsPerRow).forEach(categoryName => {
                 const button = new ButtonBuilder()
                     .setCustomId(`rank_category_${categoryName}`)
@@ -25,25 +25,26 @@ class RankRoleView {
                     .setStyle(ButtonStyle.Secondary);
                 row.addComponents(button);
             });
+            // 完成した行を配列に追加します
             this.components.push(row);
         }
     }
 }
 
-// こちらも同様に、ActionRowBuilderを継承せず、
-// セレクトメニューを持つActionRowBuilderを「作成する」クラスに変更します。
+// こちらも同様にActionRowBuilderの継承をやめます。
 class TierSelectView {
     constructor(rankCategory) {
         const options = RANK_CATEGORIES[rankCategory].map(tier => ({
             label: tier,
             value: tier
         }));
+
         const selectMenu = new StringSelectMenuBuilder()
             .setCustomId('tier_select')
             .setPlaceholder(`${rankCategory}のティアを選択...`)
             .addOptions(options);
         
-        // このクラスはActionRowBuilderのインスタンスを1つだけ持つ
+        // このクラスは、セレクトメニューが1つ入ったActionRowの部品を1つだけ持ちます。
         this.component = new ActionRowBuilder().addComponents(selectMenu);
     }
 }
