@@ -1,10 +1,10 @@
 const { ActionRowBuilder, ButtonBuilder, ButtonStyle, StringSelectMenuBuilder } = require('discord.js');
 const { RANK_CATEGORIES } = require('../utils/constants');
 
-// ActionRowBuilderを継承(extends)するのをやめます。
+// ActionRowBuilderを継承(extends)しない、独立したクラスとして設計します。
 class RankRoleView {
     constructor() {
-        // 代わりに、完成した部品(ActionRow)を格納する配列を持ちます。
+        // このクラスは、完成した「行」の部品(ActionRow)を配列として持ちます。
         this.components = [];
         this.updateComponents();
     }

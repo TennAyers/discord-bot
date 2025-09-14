@@ -49,10 +49,11 @@ module.exports = {
             }
         } catch (error) {
             console.error('ランクコマンドの実行中に致命的なエラーが発生しました:', error);
-            if (!interaction.replied && !interaction.deferred) {
-                await interaction.reply({ content: 'コマンドの実行中にエラーが発生しました。', ephemeral: true }).catch(console.error);
-            } else {
+            // エラーが発生しても、BOTが応答を試みる
+            if (interaction.replied || interaction.deferred) {
                 await interaction.followUp({ content: 'コマンドの実行中にエラーが発生しました。', ephemeral: true }).catch(console.error);
+            } else {
+                await interaction.reply({ content: 'コマンドの実行中にエラーが発生しました。', ephemeral: true }).catch(console.error);
             }
         }
     },
