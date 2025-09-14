@@ -8,7 +8,7 @@ module.exports = {
         .setDescription('自分にランクのロールを付与するためのパネルを表示します。(管理者のみ設置可能)')
         .setDefaultMemberPermissions(PermissionFlagsBits.ManageRoles),
     async execute(interaction, client) {
-        // interaction.type を isMessageComponent() で判定する方が新しい書き方です
+        // isMessageComponent() で判定する方が新しい書き方です
         if (interaction.isMessageComponent()) {
             const member = interaction.member;
             const guild = interaction.guild;
