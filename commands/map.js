@@ -9,59 +9,62 @@ module.exports = {
         .setName('map')
         .setDescription('VALORANTのマップ抽選するためのパネルを表示します。'),
     async execute(interaction, client) {
+        // スラッシュコマンドで呼び出された場合
         if (interaction.isChatInputCommand()) {
             const mapView = new MapView();
-            await interaction.reply({ embeds: [mapView.createEmbed()], components: mapView.createComponents() });
+            await interaction.reply({ embeds: [mapView.createEmbed()], components: mapView.components });
             return;
         }
 
-        if (!interaction.isMessageComponent()) return;
-        
-        const mapView = new MapView();
-        
-        const bannedMapsText = interaction.message.embeds[0]?.fields[1]?.value;
-        if (bannedMapsText && bannedMapsText !== "なし") {
-            mapView.bannedMaps = bannedMapsText.split('\n').map(s => s.replace(/🚫 /g, ''));
-        } else {
-            mapView.bannedMaps = [];
-        }
+        // ボタンやメニューで呼び出された場合
+        if (interaction.isMessageComponent()) {
+            const mapView = new MapView();
+            // 現在のBAN状況を埋め込みメッセージから復元
+            // BAN済みマップがない場合の 'なし' という文字列を考慮
+            const bannedField = interaction.message.embeds[0].fields[1].value;
+            mapView.bannedMaps = bannedField === 'なし' ? [] : bannedField.split('\n').map(s => s.replace('🚫 ', ''));
 
-        if (interaction.customId === 'ban_map_select') {
-            const selectedMaps = interaction.values;
-            mapView.bannedMaps = [...new Set([...mapView.bannedMaps, ...selectedMaps])];
-            await interaction.update({ embeds: [mapView.createEmbed()], components: mapView.createComponents() });
-        } else if (interaction.customId === 'draw_map') {
-            const availableMaps = Object.keys(MAP_LIST).filter(m => !mapView.bannedMaps.includes(m));
-            if (availableMaps.length === 0) {
-                await interaction.reply({ content: "❌ 抽選できるマップがありません！", ephemeral: true });
-                return;
+            if (interaction.isStringSelectMenu() && interaction.customId === 'ban_map_select') {
+                const selectedMaps = interaction.values;
+                mapView.bannedMaps = [...new Set([...mapView.bannedMaps, ...selectedMaps])];
+                mapView.updateComponents();
+                await interaction.update({ embeds: [mapView.createEmbed()], components: mapView.components });
+
+            } else if (interaction.isButton() && interaction.customId === 'draw_map') {
+                const availableMaps = Object.keys(MAP_LIST).filter(m => !mapView.bannedMaps.includes(m));
+                if (availableMaps.length === 0) {
+                    return interaction.reply({ content: "❌ 抽選できるマップがありません！", ephemeral: true });
+                }
+                const chosenMap = availableMaps[Math.floor(Math.random() * availableMaps.length)];
+                const imageFileName = MAP_LIST[chosenMap];
+                const imagePath = path.join(__dirname, '..', 'images', imageFileName);
+
+                if (!fs.existsSync(imagePath)) {
+                    console.error(`画像ファイルが見つかりません: ${imagePath}`);
+                    return interaction.update({ content: `⚠️ 画像ファイルが見つかりません: ${chosenMap}`, components: [] });
+                }
+
+                const file = new AttachmentBuilder(imagePath, { name: imageFileName });
+                const embed = mapView.createEmbed()
+                    .setTitle("🎉 マップ抽選結果！ 🎉")
+                    .setDescription(`**選ばれたマップは...**\n# ${chosenMap}`)
+                    .setColor(0xffd700)
+                    .setImage(`attachment://${imageFileName}`)
+                    .setFields([]); // フィールドをクリア
+
+                // 全てのコンポーネントを無効化
+                const disabledComponents = interaction.message.components.map(row => {
+                    row.components.forEach(comp => comp.setDisabled(true));
+                    return row;
+                });
+                
+                await interaction.update({ embeds: [embed], components: disabledComponents, files: [file] });
+
+            } else if (interaction.isButton() && interaction.customId === 'reset_bans') {
+                mapView.bannedMaps = [];
+                mapView.updateComponents();
+                await interaction.update({ embeds: [mapView.createEmbed()], components: mapView.components });
             }
-            const chosenMap = availableMaps[Math.floor(Math.random() * availableMaps.length)];
-            const imageFileName = MAP_LIST[chosenMap];
-            const imagePath = path.join(__dirname, '..', 'images', imageFileName);
-            
-            if (!fs.existsSync(imagePath)) {
-                await interaction.reply({ content: `⚠️ 画像ファイルが見つかりません: ${imagePath}`, ephemeral: true });
-                return;
-            }
-
-            const file = new AttachmentBuilder(imagePath);
-            const embed = mapView.createEmbed()
-                .setTitle("🎉 マップ抽選結果！ 🎉")
-                .setDescription(`**選ばれたマップは...**\n# ${chosenMap}`)
-                .setColor(0xffd700)
-                .setImage(`attachment://${imageFileName}`);
-
-            const disabledComponents = mapView.createComponents().map(row => {
-                row.components.forEach(comp => comp.setDisabled(true));
-                return row;
-            });
-            
-            await interaction.update({ embeds: [embed], components: disabledComponents, files: [file] });
-
-        } else if (interaction.customId === 'reset_bans') {
-            mapView.bannedMaps = [];
-            await interaction.update({ embeds: [mapView.createEmbed()], components: mapView.createComponents() });
         }
     }
 };
