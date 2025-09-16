@@ -9,7 +9,7 @@ module.exports = {
         .setDefaultMemberPermissions(PermissionFlagsBits.ManageRoles),
     async execute(interaction, client) {
         // スラッシュコマンドで呼び出された場合
-        if (interaction.type === InteractionType.ApplicationCommand) {
+        if (interaction.isChatInputCommand()) {
             const embed = new EmbedBuilder()
                 .setTitle("💎 ランク設定")
                 .setDescription("下のボタンから自分のランクを選択してください。")
@@ -24,10 +24,7 @@ module.exports = {
             const member = interaction.member;
             const guild = interaction.guild;
             if (interaction.customId.startsWith('rank_category_')) {
-                // デバッグ用ログを追加
-                console.log(`Received customId: ${interaction.customId}`);
                 const rankCategory = interaction.customId.substring('rank_category_'.length);
-                console.log(`Extracted rankCategory: ${rankCategory}`);
 
                 if (!RANK_CATEGORIES[rankCategory]) {
                     console.error(`[エラー] RANK_CATEGORIESにキー "${rankCategory}" が見つかりません。`);

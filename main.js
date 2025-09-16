@@ -2,7 +2,7 @@ const { Client, Collection, Events, GatewayIntentBits, ActivityType } = require(
 const fs = require('node:fs');
 const path = require('node:path');
 require('dotenv').config();
-const { loadSettings } = require('./settings'); // ★★★ この行を追加 ★★★
+const { loadSettings } = require('./settings');
 
 const client = new Client({
     intents: [
@@ -17,7 +17,7 @@ const client = new Client({
 
 client.commands = new Collection();
 client.lobbies = new Collection();
-client.settings = loadSettings(); // ★★★ この行を追加 ★★★
+client.settings = loadSettings();
 
 //-----------コマンドを読み込む--------------------------
 const slashcommandsPath = path.join(__dirname, 'commands');
@@ -51,42 +51,36 @@ for (const file of eventsFiles) {
 
 //-----------インタラクションを処理する--------------------------
 client.on(Events.InteractionCreate, async interaction => {
-    // isMessageComponent() は isButton() や isStringSelectMenu() を含むので、これでOK
-    if (interaction.isChatInputCommand() || interaction.isMessageComponent()) {
-        let command;
-        if (interaction.isChatInputCommand()) {
-            command = client.commands.get(interaction.commandName);
-        }
-        // コンポーネントの場合は、customIdから関連コマンドを特定
-        else if (interaction.isMessageComponent()) {
-            if (['ban_map_select', 'draw_map', 'reset_bans'].includes(interaction.customId)) {
-                command = client.commands.get('map');
-            } else if (interaction.customId.startsWith('rank_category_') || interaction.customId === 'tier_select') {
-                command = client.commands.get('rank');
-            } else if (['text-channel-select', 'voice-channel-select', 'save-settings'].includes(interaction.customId)) {
-                command = client.commands.get('settings');
-            }
-        }
-        
-        if (!command) {
-            console.error(`No command matching interaction was found.`);
-            return;
-        }
+    let command;
+    let commandName;
 
-        try {
-            await command.execute(interaction, client);
-        } catch (error) {
-            console.error(error);
-            if (interaction.replied || interaction.deferred) {
-                await interaction.followUp({ content: 'コマンドの実行中にエラーが発生しました。', ephemeral: true });
-            } else {
-                // コンポーネント操作に対する返信は update, reply, followUp など状況によるため、エラーキャッチは慎重に
-                if(interaction.isMessageComponent()){
-                     console.error("Component interaction failed, but it was already replied or deferred.");
-                } else {
-                     await interaction.reply({ content: 'コマンドの実行中にエラーが発生しました。', ephemeral: true });
-                }
-            }
+    if (interaction.isChatInputCommand()) {
+        commandName = interaction.commandName;
+        command = client.commands.get(commandName);
+    } else if (interaction.isMessageComponent()) {
+        if (['ban_map_select', 'draw_map', 'reset_bans'].includes(interaction.customId)) {
+            commandName = 'map';
+        } else if (interaction.customId.startsWith('rank_category_') || interaction.customId === 'tier_select') {
+            commandName = 'rank';
+        } else if (['text-channel-select', 'voice-channel-select', 'save-settings'].includes(interaction.customId)) {
+            commandName = 'settings';
+        }
+        if(commandName) command = client.commands.get(commandName);
+    }
+
+    if (!command) {
+        console.error(`No command matching interaction was found.`);
+        return;
+    }
+
+    try {
+        await command.execute(interaction, client);
+    } catch (error) {
+        console.error(`Error executing ${commandName}`, error);
+        if (interaction.replied || interaction.deferred) {
+            await interaction.followUp({ content: 'コマンドの実行中にエラーが発生しました。', ephemeral: true }).catch(err => console.error('FollowUp Error:', err));
+        } else {
+            await interaction.reply({ content: 'コマンドの実行中にエラーが発生しました。', ephemeral: true }).catch(err => console.error('Reply Error:', err));
         }
     }
 });
