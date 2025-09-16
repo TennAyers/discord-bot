@@ -1,4 +1,3 @@
-// ↓ MessageFlags を discord.js からインポートする
 const { SlashCommandBuilder, EmbedBuilder, PermissionFlagsBits, InteractionType, MessageFlags } = require('discord.js');
 const { RankRoleView, TierSelectView } = require('../components/rankRoleView');
 const { RANK_ROLES } = require('../utils/constants');
@@ -9,35 +8,40 @@ module.exports = {
         .setDescription('自分にランクのロールを付与するためのパネルを表示します。(管理者のみ設置可能)')
         .setDefaultMemberPermissions(PermissionFlagsBits.ManageRoles),
     async execute(interaction, client) {
-        // スラッシュコマンド以外（ボタンやセレクトメニュー）の操作の場合
+        // スラッシュコマンドでなければ処理を中断
+        if (!interaction.isChatInputCommand() && !interaction.isMessageComponent()) return;
+
+        // ボタンやセレクトメニューの操作の場合
         if (interaction.isMessageComponent()) {
             const member = interaction.member;
             const guild = interaction.guild;
 
-            // カテゴリ選択ボタンが押された場合
+            // カテゴリ選択ボタンが押された場合 (例: "アイアン", "ブロンズ")
             if (interaction.customId.startsWith('rank_category_')) {
                 const rankCategory = interaction.customId.split('_').pop();
                 const view = new TierSelectView(rankCategory);
                 
-                // ephemeral (一時的な) メッセージでティア選択メニューを返信する
+                // 「あなただけに見えるメッセージ」でティア選択メニューを返信
                 await interaction.reply({ 
                     content: "下のプルダウンから詳細なランクを選択してください。", 
                     components: [view], 
                     flags: MessageFlags.Ephemeral
                 });
 
-            // ティア選択メニューが操作された場合
+            // ティア選択メニューが操作された場合 (例: "アイアン1")
             } else if (interaction.customId === 'tier_select') {
-                // まずはインタラクションを更新してタイムアウトを防ぐ
-                await interaction.update({ content: 'ランクを設定中です…', components: [] });
+                // [重要] まずは即座に応答を返し、タイムアウトを防ぐ
+                await interaction.deferReply({ ephemeral: true });
 
                 const selectedRoleName = interaction.values[0];
 
                 try {
-                    // ユーザーが既に持っているランク関連のロールを全て削除する
+                    // ユーザーが既に持っているランク関連のロールを全て探す
                     const rolesToRemove = member.roles.cache.filter(role => RANK_ROLES.hasOwnProperty(role.name));
+                    
+                    // もし持っていたら、それらを全て削除する
                     if (rolesToRemove.size > 0) {
-                        await member.roles.remove(rolesToRemove, '新しいランクに変更するため');
+                        await member.roles.remove(rolesToRemove, '新しいランクへの変更');
                     }
 
                     // サーバーに選択されたランクのロールが存在するか確認
@@ -52,15 +56,14 @@ module.exports = {
                     await member.roles.add(roleToAdd, 'ランク設定コマンドによる付与');
 
                     // 処理完了後、メッセージを編集して成功を伝える
-                    await interaction.editReply({ content: `✅ あなたのランクを「${selectedRoleName}」に設定しました！` });
+                    await interaction.followUp({ content: `✅ あなたのランクを「${selectedRoleName}」に設定しました！` });
 
                 } catch (error) {
-                    // エラー処理
                     console.error("ランク設定中にエラーが発生しました:", error);
-                    await interaction.editReply({ content: `❌ ランク設定中にエラーが発生しました。BOTが必要な権限（ロールの管理など）を持っているか確認してください。` });
+                    await interaction.followUp({ content: `❌ ランク設定中にエラーが発生しました。BOTが必要な権限（ロールの管理など）を持っているか確認してください。` });
                 }
             }
-        // スラッシュコマンドが実行された場合
+        // スラッシュコマンド (`/rank`) が実行された場合
         } else {
             const embed = new EmbedBuilder()
                 .setTitle("💎 ランク設定")
