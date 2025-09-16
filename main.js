@@ -33,7 +33,6 @@ for (const file of commandFiles) {
     }
 }
 
-//-----------イベントを読み込む--------------------------
 const eventsPath = path.join(__dirname, 'events');
 const eventsFiles = fs.readdirSync(eventsPath).filter(file => file.endsWith('.js'));
 
@@ -47,9 +46,6 @@ for (const file of eventsFiles) {
     }
 }
 
-// ★★★★★ 修正点 ★★★★★
-// ここにあった client.on(Events.InteractionCreate, ...) の処理を削除しました。
-// イベント処理は events/interactionCreate.js に一本化します。
 
 client.login(process.env.TOKEN);
 

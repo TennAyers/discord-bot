@@ -1,51 +1,114 @@
 const { ActionRowBuilder, ButtonBuilder, ButtonStyle, StringSelectMenuBuilder } = require('discord.js');
-const { RANK_CATEGORIES } = require('../utils/constants');
+const { RANK_CATEGORIES, RANK_ROLES } = require('../utils/constants');
 
-// ActionRowBuilderを継承(extends)しない、独立したクラスとして設計します。
 class RankRoleView {
     constructor() {
-        // このクラスは、完成した「行」の部品(ActionRow)を配列として持ちます。
-        this.components = [];
-        this.updateComponents();
-    }
-
-    updateComponents() {
-        this.components = []; // 配列を初期化
-        const categories = Object.keys(RANK_CATEGORIES);
-        const maxButtonsPerRow = 5; // 1行あたりの最大ボタン数
-
-        // カテゴリの数に応じて、行(ActionRowBuilder)を必要なだけ作成します
-        for (let i = 0; i < categories.length; i += maxButtonsPerRow) {
-            const row = new ActionRowBuilder();
-            // 5個ずつボタンを切り出して行に追加します
-            categories.slice(i, i + maxButtonsPerRow).forEach(categoryName => {
-                const button = new ButtonBuilder()
-                    .setCustomId(`rank_category_${categoryName}`)
-                    .setLabel(categoryName)
-                    .setStyle(ButtonStyle.Secondary);
-                row.addComponents(button);
-            });
-            // 完成した行を配列に追加します
-            this.components.push(row);
+        // ★★★★★ 修正点 ★★★★★
+        // this.components が ActionRowBuilder の配列になるように修正
+        const row = new ActionRowBuilder();
+        for (const categoryId in RANK_CATEGORIES) {
+            row.addComponents(
+                new ButtonBuilder()
+                    .setCustomId(`rank_category_${categoryId}`)
+                    .setLabel(RANK_CATEGORIES[categoryId])
+                    .setStyle(ButtonStyle.Primary)
+            );
         }
+        this.components = [row];const { ActionRowBuilder, ButtonBuilder, ButtonStyle, StringSelectMenuBuilder } = require('discord.js');
+        const { RANK_CATEGORIES, RANK_ROLES } = require('../utils/constants');
+        
+        /**
+         * ランクカテゴリ選択ボタンのUIを作成・管理するクラス
+         */
+        class RankRoleView {
+            constructor() {
+                this.components = [];
+                this.buildComponents();
+            }
+        
+            buildComponents() {
+                const components = [];
+                const categoryIds = Object.keys(RANK_CATEGORIES);
+                
+                // 1行に5個までボタンを配置する
+                const maxButtonsPerRow = 5;
+                for (let i = 0; i < categoryIds.length; i += maxButtonsPerRow) {
+                    const row = new ActionRowBuilder();
+                    const chunk = categoryIds.slice(i, i + maxButtonsPerRow);
+                    
+                    for (const categoryId of chunk) {
+                        const button = new ButtonBuilder()
+                            .setCustomId(`rank_category_${categoryId}`)
+                            .setLabel(RANK_CATEGORIES[categoryId]) // 日本語のラベル
+                            .setStyle(ButtonStyle.Secondary);
+                        row.addComponents(button);
+                    }
+                    components.push(row);
+                }
+                
+                this.components = components;
+            }
+        }
+        
+        /**
+         * 詳細ランク選択セレクトメニューのUIを作成・管理するクラス
+         */
+        class TierSelectView {
+            constructor(rankCategory) { // 'iron' などのカテゴリIDを受け取る
+                this.components = [];
+                this.buildComponents(rankCategory);
+            }
+        
+            buildComponents(rankCategory) {
+                const row = new ActionRowBuilder();
+        
+                // 指定されたカテゴリに属するランクだけをフィルタリング
+                const options = Object.values(RANK_ROLES)
+                    .filter(role => role.category === rankCategory)
+                    .map(role => ({
+                        label: role.label,
+                        value: role.label, // 選択されたときの値
+                    }));
+        
+                if (options.length > 0) {
+                    const selectMenu = new StringSelectMenuBuilder()
+                        .setCustomId('tier_select')
+                        .setPlaceholder(`${RANK_CATEGORIES[rankCategory]}のティアを選択...`)
+                        .addOptions(options);
+                    row.addComponents(selectMenu);
+                    this.components = [row];
+                }
+            }
+        }
+        
+        module.exports = { RankRoleView, TierSelectView };
+        
+        
     }
 }
 
-// こちらも同様にActionRowBuilderの継承をやめます。
 class TierSelectView {
     constructor(rankCategory) {
-        const options = RANK_CATEGORIES[rankCategory].map(tier => ({
-            label: tier,
-            value: tier
-        }));
-
-        const selectMenu = new StringSelectMenuBuilder()
-            .setCustomId('tier_select')
-            .setPlaceholder(`${rankCategory}のティアを選択...`)
-            .addOptions(options);
+        const row = new ActionRowBuilder();
         
-        // このクラスは、セレクトメニューが1つ入ったActionRowの部品を1つだけ持ちます。
-        this.component = new ActionRowBuilder().addComponents(selectMenu);
+        const options = Object.keys(RANK_ROLES)
+            .filter(roleName => RANK_ROLES[roleName].category === rankCategory)
+            .map(roleName => ({
+                label: roleName,
+                value: roleName,
+            }));
+
+        if (options.length > 0) {
+            row.addComponents(
+                new StringSelectMenuBuilder()
+                    .setCustomId('tier_select')
+                    .setPlaceholder('詳細なランクを選択してください...')
+                    .addOptions(options)
+            );
+        }
+        // ★★★★★ 修正点 ★★★★★
+        // こちらも ActionRowBuilder の配列を返すようにする
+        this.components = [row];
     }
 }
 
