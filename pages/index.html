@@ -1,20 +1,170 @@
 <!DOCTYPE html>
-<html lang="jp">
-  <head>
+<html lang="ja">
+<head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <link href="./css/main.css" rel="stylesheet" />
-    <title>Botのページ</title>
-  </head>
-  <style>
-  </style>
-  <body>
-    <h1>Hello!!</h1>
-    <p>このページにBotの使い方書くのもあり</p>
+    <title>試作BOT 幅丸君 - Discord Bot</title>
+    <style>
+        /* Google Fontsからフォントをインポート */
+        @import url('https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@400;700&display=swap');
 
-    https://github.com/TennAyers/discord-bot.git
+        /* 基本スタイル */
+        :root {
+            --bg-color: #111111;
+            --card-color: #1f1f1f;
+            --primary-color: #ff4655; /* VALORANTの赤 */
+            --secondary-color: #00bfff; /* アクセントの青 */
+            --text-color: #f0f0f0;
+            --text-muted: #888888;
+            --border-radius: 8px;
+        }
 
+        body {
+            font-family: 'Noto Sans JP', sans-serif;
+            background-color: var(--bg-color);
+            color: var(--text-color);
+            margin: 0;
+            padding: 2rem;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            text-align: center;
+        }
 
-    https://discord-bot-fzv0.onrender.com/
-  </body>
+        /* ヘッダー */
+        .header {
+            margin-bottom: 2rem;
+        }
+
+        .header h1 {
+            font-size: 3rem;
+            margin-bottom: 0.5rem;
+            color: var(--text-color);
+        }
+
+        .header .bot-name-accent {
+            color: var(--primary-color);
+        }
+
+        .header p {
+            font-size: 1.2rem;
+            color: var(--text-muted);
+            max-width: 600px;
+        }
+
+        /* 招待ボタン */
+        .invite-button {
+            display: inline-block;
+            background-color: var(--primary-color);
+            color: white;
+            padding: 1rem 2rem;
+            font-size: 1.2rem;
+            font-weight: bold;
+            text-decoration: none;
+            border-radius: var(--border-radius);
+            margin-bottom: 3rem;
+            transition: transform 0.2s ease, box-shadow 0.2s ease;
+        }
+
+        .invite-button:hover {
+            transform: translateY(-3px);
+            box-shadow: 0 4px 15px rgba(255, 70, 85, 0.4);
+        }
+
+        /* コマンド紹介セクション */
+        .features {
+            width: 100%;
+            max-width: 900px;
+        }
+
+        .features h2 {
+            font-size: 2rem;
+            margin-bottom: 2rem;
+            border-bottom: 2px solid var(--primary-color);
+            padding-bottom: 0.5rem;
+            display: inline-block;
+        }
+
+        .command-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+            gap: 1.5rem;
+        }
+
+        .command-card {
+            background-color: var(--card-color);
+            padding: 1.5rem;
+            border-radius: var(--border-radius);
+            border-left: 4px solid var(--secondary-color);
+            text-align: left;
+            transition: transform 0.2s ease, box-shadow 0.2s ease;
+        }
+        
+        .command-card:hover {
+            transform: translateY(-5px);
+            box-shadow: 0 5px 20px rgba(0, 0, 0, 0.3);
+        }
+
+        .command-card h3 {
+            margin-top: 0;
+            font-size: 1.3rem;
+            color: var(--text-color);
+        }
+
+        .command-card p {
+            font-size: 1rem;
+            color: var(--text-muted);
+            line-height: 1.6;
+        }
+
+        /* フッター */
+        .footer {
+            margin-top: 4rem;
+            color: var(--text-muted);
+            font-size: 0.9rem;
+        }
+    </style>
+</head>
+<body>
+
+    <header class="header">
+        <h1>試作BOT <span class="bot-name-accent">幅丸君</span></h1>
+        <p>VALORANTのカスタムマッチをより快適に、より楽しくするための多機能Discord Botです。</p>
+    </header>
+
+    <main>
+        <a href="https://discord.com/api/oauth2/authorize?client_id=1289025495924740127&permissions=268438528&scope=bot%20applications.commands" class="invite-button" target="_blank">サーバーに招待</a>
+
+        <section class="features">
+            <h2>主な機能</h2>
+            <div class="command-grid">
+                <div class="command-card">
+                    <h3>🗺️ /map</h3>
+                    <p>VALORANTのマッププールから、BAN機能付きでランダムにマップを抽選します。</p>
+                </div>
+                <div class="command-card">
+                    <h3>💎 /rank</h3>
+                    <p>ボタン操作で、自分にVALORANTのランクに応じたロールを簡単に付与・変更できます。</p>
+                </div>
+                <div class="command-card">
+                    <h3>⚔️ /list & /teams</h3>
+                    <p>VC参加者のランクを基に、戦力が均等になるよう自動でチーム分けを行います。</p>
+                </div>
+                <div class="command-card">
+                    <h3>⚙️ /settings</h3>
+                    <p>指定したVCで誰かが通話を始めた際に、設定したチャンネルへ自動で通知を送ります。</p>
+                </div>
+                <div class="command-card">
+                    <h3>🛰️ /ping</h3>
+                    <p>Botの応答速度（Ping）を計測し、現在の接続状況を確認します。</p>
+                </div>
+            </div>
+        </section>
+    </main>
+
+    <footer class="footer">
+        <p>&copy; 2024 試作BOT 幅丸君</p>
+    </footer>
+
+</body>
 </html>
