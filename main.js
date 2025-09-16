@@ -48,7 +48,6 @@ for (const file of eventsFiles) {
 }
 
 //-----------インタラクションを処理する--------------------------
-// ▼▼▼ ボタンIDの判定ロジックを修正 ▼▼▼
 client.on(Events.InteractionCreate, async interaction => {
     if (!interaction.isChatInputCommand() && !interaction.isMessageComponent()) return;
 
@@ -60,16 +59,17 @@ client.on(Events.InteractionCreate, async interaction => {
         const customId = interaction.customId;
         let commandName;
 
-        // customId に応じてコマンドを特定
         if (['rank_category_select', 'tier_select'].some(id => customId.startsWith(id))) {
             commandName = 'rank';
         } else if (['ban_map_select', 'draw_map', 'reset_bans'].includes(customId)) {
             commandName = 'map';
         } else if (customId.startsWith('team_')) {
             commandName = 'teams';
-        } else if (customId.startsWith('settings_')) {
+        // ▼▼▼ settingsコマンドのIDを追加 ▼▼▼
+        } else if (customId.startsWith('settings_') || customId === 'notification_channel_select') {
             commandName = 'settings';
         }
+        // ▲▲▲ ここまで修正 ▲▲▲
         
         if (commandName) {
             command = interaction.client.commands.get(commandName);
@@ -99,7 +99,6 @@ client.on(Events.InteractionCreate, async interaction => {
         }
     }
 });
-// ▲▲▲ ここまで修正 ▲▲▲
 
 
 client.once(Events.ClientReady, async c => {

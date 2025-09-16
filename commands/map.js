@@ -3,7 +3,7 @@ const { MapView } = require('../components/mapView');
 const { MAP_LIST } = require('../utils/constants');
 const path = require('node:path');
 const fs = require('node:fs');
-const random = require('random');
+// const random = require('random'); // この行は不要なので削除します
 
 module.exports = {
     data: new SlashCommandBuilder()
@@ -12,7 +12,6 @@ module.exports = {
     async execute(interaction, client) {
         if (interaction.isMessageComponent()) {
             const mapView = new MapView();
-            // ボタンが押されたメッセージからBAN済みマップの情報を復元
             if (interaction.message.embeds[0] && interaction.message.embeds[0].fields[1]) {
                 const bannedText = interaction.message.embeds[0].fields[1].value;
                 if (bannedText !== 'なし') {
@@ -30,7 +29,10 @@ module.exports = {
                 await interaction.deferUpdate();
                 const availableMaps = Object.keys(MAP_LIST).filter(m => !mapView.bannedMaps.includes(m));
                 
-                const chosenMap = random.choice(availableMaps);
+                // ▼▼▼ random.choice の代わりに、標準のJavaScriptでランダムに選ぶように修正 ▼▼▼
+                const chosenMap = availableMaps[Math.floor(Math.random() * availableMaps.length)];
+                // ▲▲▲ ここまで修正 ▲▲▲
+                
                 const imageFileName = MAP_LIST[chosenMap];
                 const imagePath = path.join(__dirname, '..', 'images', imageFileName);
                 
@@ -47,7 +49,6 @@ module.exports = {
                     .setColor(0xffd700)
                     .setImage(`attachment://${imageFileName}`);
 
-                // 抽選後は全てのボタンやメニューを無効化
                 const finalComponents = mapView.components.map(row => {
                     row.components.forEach(comp => comp.setDisabled(true));
                     return row;
