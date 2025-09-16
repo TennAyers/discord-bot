@@ -1,4 +1,4 @@
-const { SlashCommandBuilder, PermissionFlagsBits, MessageFlags } = require('discord.js');
+const { SlashCommandBuilder, MessageFlags } = require('discord.js');
 const { SettingsView } = require('../components/settingsView');
 
 module.exports = {
@@ -7,12 +7,12 @@ module.exports = {
         .setDescription('通話開始通知の設定を行います。')
         .setDefaultMemberPermissions(PermissionFlagsBits.Administrator),
 
+    // ▼▼▼ 引数の順番とephemeralの書き方を修正 ▼▼▼
     async execute(interaction, client) {
-        // ephemeralの書き方を修正済み
         await interaction.reply({
-            content: "通話開始通知の設定を行います。\n通知したいチャンネルと、監視したいボイスチャンネルを選択してください。",
+            content: "通話開始通知の設定を行います。",
             components: await new SettingsView(interaction.guild).createComponents(),
-            flags: MessageFlags.Ephemeral
+            flags: MessageFlags.Ephemeral // ephemeral: true から変更
         });
     },
 };

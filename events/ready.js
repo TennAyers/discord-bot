@@ -3,13 +3,13 @@ const { Events, ActivityType } = require('discord.js');
 module.exports = {
 	name: Events.ClientReady,
 	once: true,
-	async execute(client) { // clientを受け取るように修正
+	async execute(client) {
 		console.log(`Ready! Logged in as ${client.user.tag}`);
         console.log("----------参加サーバー----------")
         console.log(client.guilds.cache.map(guild => `${guild.name} || ${guild.memberCount}人`).join("\n"))
         console.log("------------------------------")
 		
-		// --- 修正点: main.jsから処理を移管 ---
+		// ▼▼▼ main.jsから処理を移管 ▼▼▼
 		try {
 			await client.application.commands.set(client.commands.map(cmd => cmd.data));
 			console.log(`Successfully reloaded ${client.commands.size} application (/) commands.`);
@@ -21,6 +21,6 @@ module.exports = {
 			name: "サーバーを監視中"
 		};
 		client.user.setPresence({ activities: [activity], status: 'online' });
-		// ------------------------------------
+		// ▲▲▲ ここまで ▲▲▲
 	},
 };

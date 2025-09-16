@@ -1,4 +1,4 @@
-const { SlashCommandBuilder, AttachmentBuilder, MessageFlags } = require('discord.js');
+const { SlashCommandBuilder, InteractionType, AttachmentBuilder } = require('discord.js'); // AttachmentBuilder を追加
 const { MapView } = require('../components/mapView');
 const { MAP_LIST } = require('../utils/constants');
 const path = require('node:path');
