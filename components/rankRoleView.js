@@ -3,46 +3,37 @@ const { RANK_CATEGORIES } = require('../utils/constants');
 
 class RankRoleView {
     constructor() {
+        // componentsプロパティとしてActionRowの配列を持つ
         this.components = [];
         this.updateComponents();
     }
 
     updateComponents() {
         this.components = [];
+        const rows = [new ActionRowBuilder(), new ActionRowBuilder(), new ActionRowBuilder()];
         const categories = Object.keys(RANK_CATEGORIES);
-        const maxButtonsPerRow = 5;
-        
-        for (let i = 0; i < categories.length; i += maxButtonsPerRow) {
-            const row = new ActionRowBuilder();
-            const buttons = categories.slice(i, i + maxButtonsPerRow).map(categoryName => 
-                new ButtonBuilder()
-                    .setCustomId(`rank_category_${categoryName}`)
-                    .setLabel(categoryName)
-                    .setStyle(ButtonStyle.Secondary)
-            );
-            row.addComponents(buttons);
-            this.components.push(row);
+
+        for (let i = 0; i < categories.length; i++) {
+            const categoryName = categories[i];
+            const button = new ButtonBuilder()
+                .setCustomId(`rank_category_${categoryName}`)
+                .setLabel(categoryName)
+                .setStyle(ButtonStyle.Secondary);
+            // 5個ごとに次の行に追加する
+            rows[Math.floor(i / 5)].addComponents(button);
         }
+        // コンポーネントが1つ以上ある行だけを配列に追加
+        this.components = rows.filter(r => r.components.length > 0);
     }
 }
 
 class TierSelectView extends ActionRowBuilder {
     constructor(rankCategory) {
         super();
-        const tierList = RANK_CATEGORIES[rankCategory];
-        
-        // tierListが配列であることを確認
-        if (!Array.isArray(tierList)) {
-            console.error(`Error: Expected an array for rank category "${rankCategory}", but got:`, tierList);
-            // エラーを投げるか、空のメニューを作成するなどの対応
-            throw new Error(`Invalid data for rank category: ${rankCategory}`);
-        }
-
-        const options = tierList.map(tier => ({
+        const options = RANK_CATEGORIES[rankCategory].map(tier => ({
             label: tier,
             value: tier
         }));
-
         const selectMenu = new StringSelectMenuBuilder()
             .setCustomId('tier_select')
             .setPlaceholder(`${rankCategory}のティアを選択...`)
