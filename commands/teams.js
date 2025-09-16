@@ -23,11 +23,10 @@ module.exports = {
     data: new SlashCommandBuilder()
         .setName('teams')
         .setDescription('参加者をランクに基づいて2チームに分けます。')
-        .addIntegerOption(option =>
-            option.setName('exclude_number')
-                .setDescription('除外したい参加者の番号')
-                .setRequired(false)
-        )
+        .addUserOption(option => option.setName('spectator1').setDescription('観戦者に指定するユーザー (1人目)').setRequired(false))
+        .addUserOption(option => option.setName('spectator2').setDescription('観戦者に指定するユーザー (2人目)').setRequired(false))
+        .addUserOption(option => option.setName('spectator3').setDescription('観戦者に指定するユーザー (3人目)').setRequired(false))
+        .addUserOption(option => option.setName('spectator4').setDescription('観戦者に指定するユーザー (4人目)').setRequired(false))
         .addIntegerOption(option =>
             option.setName('pattern_number')
                 .setDescription('表示したいチーム分けパターンの番号')
@@ -35,13 +34,13 @@ module.exports = {
         ),
     async execute(interaction, client) {
         const guildId = interaction.guild.id;
-        const excludeNumber = interaction.options.getInteger('exclude_number');
-        const patternNumber = interaction.options.getInteger('pattern_number');
         const lobby = client.lobbies.get(guildId);
 
-        if (!lobby) {
-            return interaction.reply({ content: "❌ 先に `/list` を実行してロビーを作成してください。", ephemeral: true });
+        if (!lobby || !lobby.players || lobby.players.length === 0) {
+            return interaction.reply({ content: "❌ 参加者がいません。先に `/list` を実行してロビーを作成してください。", ephemeral: true });
         }
+        
+        const patternNumber = interaction.options.getInteger('pattern_number');
 
         // パターン表示の処理
         if (patternNumber !== null) {
@@ -60,73 +59,83 @@ module.exports = {
                     { name: "アタッカー側", value: combo.team_a.map(p => `\`${p.member.displayName}\` (${p.rankName})`).join('\n'), inline: true },
                     { name: "ディフェンダー側", value: combo.team_b.map(p => `\`${p.member.displayName}\` (${p.rankName})`).join('\n'), inline: true }
                 );
-            if (lobby.spectator) {
-                embed.addFields({ name: "👁️ 観戦者", value: lobby.spectator.displayName, inline: false });
+            if (lobby.spectators && lobby.spectators.length > 0) {
+                embed.addFields({ name: "👁️ 観戦者", value: lobby.spectators.map(p => `\`${p.displayName}\``).join('\n'), inline: false });
             }
             await interaction.reply({ embeds: [embed] });
-            client.lobbies.delete(guildId); // 結果表示後はロビーを削除
+            client.lobbies.delete(guildId);
             return;
         }
 
         await interaction.deferReply();
 
-        let players = [...lobby.players];
-        // 観戦者の処理
-        if (excludeNumber !== null) {
-            if (excludeNumber < 1 || excludeNumber > players.length) {
-                return interaction.followUp({ content: "❌ 無効な番号です。", ephemeral: true });
-            }
-            lobby.spectator = players.splice(excludeNumber - 1, 1)[0];
-        }
+        // --- 観戦者指定ロジック ---
+        const spectatorUsers = [
+            interaction.options.getUser('spectator1'),
+            interaction.options.getUser('spectator2'),
+            interaction.options.getUser('spectator3'),
+            interaction.options.getUser('spectator4'),
+        ].filter(Boolean); // nullを除外
 
-        // ランク情報を取得し、不正な値を除外
-        const rankedPlayers = players.map(player => {
+        const spectatorIds = new Set(spectatorUsers.map(u => u.id));
+        
+        const allPlayers = [...lobby.players];
+        const spectators = allPlayers.filter(p => spectatorIds.has(p.id));
+        const participants = allPlayers.filter(p => !spectatorIds.has(p.id));
+
+        lobby.spectators = spectators; // ロビー情報に観戦者を保存
+        // ------------------------
+
+        const rankedPlayers = participants.map(player => {
             const rankInfo = getPlayerRank(player);
             return { member: player, rankValue: rankInfo.value, rankName: rankInfo.name };
-        }).filter(p => p.rankValue !== undefined && p.rankValue !== null);
+        });
 
         if (rankedPlayers.length < 2) {
-            return interaction.followUp({ content: `❌ ランクが設定されている参加者が2人未満のため、チーム分けを実行できません。`, ephemeral: true });
+            return interaction.followUp({ content: `❌ チーム分けに必要なプレイヤーが2人未満です。（指定した観戦者を除いて ${rankedPlayers.length}人）`, ephemeral: true });
         }
 
         if (rankedPlayers.length % 2 !== 0) {
-            return interaction.followUp({ content: `❌ ランクが設定されている参加者が奇数 (${rankedPlayers.length}人) のため、チーム分けを実行できません。`, ephemeral: true });
+            return interaction.followUp({ content: `❌ チーム分け対象のプレイヤーが奇数です。（指定した観戦者を除いて ${rankedPlayers.length}人）`, ephemeral: true });
         }
         
+        let finalEmbed;
+
         // 参加者が10人の場合は、最適な組み合わせを計算
         if (rankedPlayers.length === 10) {
             const totalScore = rankedPlayers.reduce((sum, p) => sum + p.rankValue, 0);
             let minDiff = Infinity;
             let bestCombinations = [];
 
-            const indices = Array.from({ length: 10 }, (_, i) => i);
-            const combinations = getCombinations(indices, 5);
+            const combinations = getCombinations(rankedPlayers, 5);
 
-            for (const teamAIndices of combinations) {
-                const teamAScore = teamAIndices.reduce((sum, i) => sum + rankedPlayers[i].rankValue, 0);
+            for (const teamA of combinations) {
+                const teamAScore = teamA.reduce((sum, p) => sum + p.rankValue, 0);
                 const scoreDiff = Math.abs(totalScore - 2 * teamAScore);
+
                 if (scoreDiff < minDiff) {
                     minDiff = scoreDiff;
-                    bestCombinations = [teamAIndices];
+                    bestCombinations = [teamA];
                 } else if (scoreDiff === minDiff) {
-                    bestCombinations.push(teamAIndices);
+                    bestCombinations.push(teamA);
                 }
             }
             
-            lobby.combinations = bestCombinations.map(indices => {
-                const teamA = indices.map(i => rankedPlayers[i]);
-                const teamB = rankedPlayers.filter((_, i) => !indices.includes(i));
+            lobby.combinations = bestCombinations.map(teamA => {
+                const teamB = rankedPlayers.filter(p => !teamA.includes(p));
                 return { team_a: teamA, team_b: teamB, score_diff: minDiff };
             });
 
-            const embed = new EmbedBuilder()
+            finalEmbed = new EmbedBuilder()
                 .setTitle("🔍 チーム分け計算完了")
                 .setColor(0x00ff00)
                 .setDescription(`スコア差 **${minDiff}** となる最適なチーム分けが **${bestCombinations.length}** 通り見つかりました。`);
-            embed.addFields({ name: "コマンド例", value: "`/teams pattern_number:1` で結果を表示してください。" });
-            await interaction.followUp({ embeds: [embed] });
-
-        // 10人以外の場合は、貪欲法でチーム分け
+            if (spectators.length > 0) {
+                finalEmbed.addFields({ name: "👁️ 観戦者", value: spectators.map(p => `\`${p.displayName}\``).join('\n'), inline: false });
+            }
+            finalEmbed.addFields({ name: "コマンド例", value: "`/teams pattern_number:1` で結果を表示してください。" });
+        
+        // 10人未満の場合は、貪欲法でチーム分け
         } else {
             rankedPlayers.sort((a, b) => b.rankValue - a.rankValue);
             const teamA = [], teamB = [];
@@ -142,7 +151,7 @@ module.exports = {
                 }
             }
             
-            const embed = new EmbedBuilder()
+            finalEmbed = new EmbedBuilder()
                 .setTitle("⚔️ チーム分け結果 ⚔️")
                 .setColor(0xff4655)
                 .setDescription(`**スコア差: ${Math.abs(scoreA - scoreB)}**`)
@@ -150,11 +159,12 @@ module.exports = {
                     { name: "アタッカー側", value: teamA.map(p => `\`${p.member.displayName}\` (${p.rankName})`).join('\n'), inline: true },
                     { name: "ディフェンダー側", value: teamB.map(p => `\`${p.member.displayName}\` (${p.rankName})`).join('\n'), inline: true }
                 );
-            if (lobby.spectator) {
-                embed.addFields({ name: "👁️ 観戦者", value: lobby.spectator.displayName, inline: false });
+            if (spectators.length > 0) {
+                finalEmbed.addFields({ name: "👁️ 観戦者", value: spectators.map(p => `\`${p.displayName}\``).join('\n'), inline: false });
             }
-            await interaction.followUp({ embeds: [embed] });
-            client.lobbies.delete(guildId); // 結果表示後はロビーを削除
+            client.lobbies.delete(guildId);
         }
+        
+        await interaction.followUp({ embeds: [finalEmbed] });
     },
 };
