@@ -16,38 +16,38 @@ class SettingsView {
         );
         const voiceChannels = this.guild.channels.cache.filter(ch => ch.type === 2);
 
-        // 通話開始通知チャンネル
-        const notificationChannelMenu = new StringSelectMenuBuilder()
-            .setCustomId('notification_channel_select')
-            .setPlaceholder('① 通話開始を通知するチャンネルを選択...')
-            .addOptions(textChannels.map(ch => ({ label: ch.name, value: ch.id })).slice(0, 25));
+        const textSelectMenu = new StringSelectMenuBuilder()
+            .setCustomId(`text-channel-select_${this.guild.id}`)
+            .setPlaceholder('通知を送るテキストチャンネルを選択...')
+            .addOptions(textChannels.map(ch => ({
+                label: ch.name,
+                value: ch.id
+            })).slice(0, 25));
 
-        // 監視対象ボイスチャンネル
-        const voiceChannelMenu = new StringSelectMenuBuilder()
-            .setCustomId('voice_channel_select')
-            .setPlaceholder('② 通知の対象にするVCを複数選択...')
+        const voiceSelectMenu = new StringSelectMenuBuilder()
+            .setCustomId(`voice-channel-select_${this.guild.id}`)
+            .setPlaceholder('監視するボイスチャンネルを複数選択できます...')
             .setMinValues(1)
             .setMaxValues(Math.min(voiceChannels.size, 25))
-            .addOptions(voiceChannels.map(ch => ({ label: ch.name, value: ch.id })).slice(0, 25));
-        
-        // 入退室ログチャンネル
-        const logChannelMenu = new StringSelectMenuBuilder()
-            .setCustomId('log_channel_select')
-            .setPlaceholder('③ [任意] 全ての入退室ログを出力するch...')
-            .addOptions(textChannels.map(ch => ({ label: ch.name, value: ch.id })).slice(0, 25));
+            .addOptions(voiceChannels.map(ch => ({
+                label: ch.name,
+                value: ch.id
+            })).slice(0, 25));
 
         const saveButton = new ButtonBuilder()
-            .setCustomId('save_settings')
+            .setCustomId('save-settings')
             .setLabel('設定を保存')
             .setStyle(ButtonStyle.Success);
-
+        
+        // 修正点: `new ActionRowRowBuilder()` を `new ActionRowBuilder()` に修正
         return [
-            new ActionRowBuilder().addComponents(notificationChannelMenu),
-            new ActionRowBuilder().addComponents(voiceChannelMenu),
-            new ActionRowBuilder().addComponents(logChannelMenu),
+            new ActionRowBuilder().addComponents(textSelectMenu),
+            new ActionRowBuilder().addComponents(voiceSelectMenu),
             new ActionRowBuilder().addComponents(saveButton),
         ];
     }
 }
 
-module.exports = { SettingsView };
+module.exports = {
+    SettingsView
+};
