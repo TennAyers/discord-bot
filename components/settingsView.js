@@ -1,47 +1,50 @@
-const { ActionRowBuilder, StringSelectMenuBuilder, ButtonBuilder, ButtonStyle, ChannelType } = require('discord.js');
+const {
+    ActionRowBuilder,
+    StringSelectMenuBuilder,
+    ButtonBuilder,
+    ButtonStyle,
+} = require('discord.js');
 
 class SettingsView {
-    constructor(guild, currentSettings = {}) {
+    constructor(guild) {
         this.guild = guild;
-        this.currentSettings = currentSettings;
     }
 
     async createComponents() {
         const textChannels = this.guild.channels.cache.filter(
-            ch => ch.type === ChannelType.GuildText && ch.permissionsFor(this.guild.members.me).has('SendMessages')
+            ch => ch.type === 0 && ch.permissionsFor(this.guild.members.me).has('SendMessages')
         );
-        const voiceChannels = this.guild.channels.cache.filter(ch => ch.type === ChannelType.GuildVoice);
+        const voiceChannels = this.guild.channels.cache.filter(ch => ch.type === 2);
 
-        const textSelectMenu = new StringSelectMenuBuilder()
-            .setCustomId('text-channel-select')
-            .setPlaceholder('通知を送るテキストチャンネルを選択...')
-            .addOptions(textChannels.map(ch => ({
-                label: ch.name,
-                value: ch.id,
-                // 現在の設定値であればデフォルトで選択状態にする
-                default: this.currentSettings.notification_channel_id === ch.id
-            })).slice(0, 25));
+        // 通話開始通知チャンネル
+        const notificationChannelMenu = new StringSelectMenuBuilder()
+            .setCustomId('notification_channel_select')
+            .setPlaceholder('① 通話開始を通知するチャンネルを選択...')
+            .addOptions(textChannels.map(ch => ({ label: ch.name, value: ch.id })).slice(0, 25));
 
-        const voiceSelectMenu = new StringSelectMenuBuilder()
-            .setCustomId('voice-channel-select')
-            .setPlaceholder('監視するボイスチャンネルを複数選択できます...')
-            .setMinValues(0) // 0も許可
+        // 監視対象ボイスチャンネル
+        const voiceChannelMenu = new StringSelectMenuBuilder()
+            .setCustomId('voice_channel_select')
+            .setPlaceholder('② 通知の対象にするVCを複数選択...')
+            .setMinValues(1)
             .setMaxValues(Math.min(voiceChannels.size, 25))
-            .addOptions(voiceChannels.map(ch => ({
-                label: ch.name,
-                value: ch.id,
-                // 現在の設定値に含まれていればデフォルトで選択状態にする
-                default: this.currentSettings.voice_channel_ids?.includes(ch.id)
-            })).slice(0, 25));
+            .addOptions(voiceChannels.map(ch => ({ label: ch.name, value: ch.id })).slice(0, 25));
+        
+        // 入退室ログチャンネル
+        const logChannelMenu = new StringSelectMenuBuilder()
+            .setCustomId('log_channel_select')
+            .setPlaceholder('③ [任意] 全ての入退室ログを出力するch...')
+            .addOptions(textChannels.map(ch => ({ label: ch.name, value: ch.id })).slice(0, 25));
 
         const saveButton = new ButtonBuilder()
-            .setCustomId('save-settings')
+            .setCustomId('save_settings')
             .setLabel('設定を保存')
             .setStyle(ButtonStyle.Success);
 
         return [
-            new ActionRowBuilder().addComponents(textSelectMenu),
-            new ActionRowBuilder().addComponents(voiceSelectMenu),
+            new ActionRowBuilder().addComponents(notificationChannelMenu),
+            new ActionRowBuilder().addComponents(voiceChannelMenu),
+            new ActionRowBuilder().addComponents(logChannelMenu),
             new ActionRowBuilder().addComponents(saveButton),
         ];
     }
