@@ -10,7 +10,6 @@ class RankRoleView {
     updateComponents() {
         this.components = [];
         const categories = Object.keys(RANK_CATEGORIES);
-        // 5個ずつボタンを横に並べる
         const maxButtonsPerRow = 5;
         
         for (let i = 0; i < categories.length; i += maxButtonsPerRow) {
@@ -30,10 +29,20 @@ class RankRoleView {
 class TierSelectView extends ActionRowBuilder {
     constructor(rankCategory) {
         super();
-        const options = RANK_CATEGORIES[rankCategory].map(tier => ({
+        const tierList = RANK_CATEGORIES[rankCategory];
+        
+        // tierListが配列であることを確認
+        if (!Array.isArray(tierList)) {
+            console.error(`Error: Expected an array for rank category "${rankCategory}", but got:`, tierList);
+            // エラーを投げるか、空のメニューを作成するなどの対応
+            throw new Error(`Invalid data for rank category: ${rankCategory}`);
+        }
+
+        const options = tierList.map(tier => ({
             label: tier,
             value: tier
         }));
+
         const selectMenu = new StringSelectMenuBuilder()
             .setCustomId('tier_select')
             .setPlaceholder(`${rankCategory}のティアを選択...`)

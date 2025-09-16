@@ -24,10 +24,14 @@ module.exports = {
             const member = interaction.member;
             const guild = interaction.guild;
             if (interaction.customId.startsWith('rank_category_')) {
-                const rankCategory = interaction.customId.split('_').pop();
+                // デバッグ用ログを追加
+                console.log(`Received customId: ${interaction.customId}`);
+                const rankCategory = interaction.customId.substring('rank_category_'.length);
+                console.log(`Extracted rankCategory: ${rankCategory}`);
+
                 if (!RANK_CATEGORIES[rankCategory]) {
                     console.error(`[エラー] RANK_CATEGORIESにキー "${rankCategory}" が見つかりません。`);
-                    return interaction.reply({ content: "内部エラーが発生しました。キーが見つかりません。", flags: MessageFlags.Ephemeral });
+                    return interaction.reply({ content: `内部エラーが発生しました。キーが見つかりません: ${rankCategory}`, flags: MessageFlags.Ephemeral });
                 }
                 const view = new TierSelectView(rankCategory);
                 
