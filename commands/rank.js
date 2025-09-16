@@ -1,4 +1,4 @@
-// ↓ MessageFlags を discord.js からインポートする
+// ↓ 必要なモジュールをインポート
 const { SlashCommandBuilder, EmbedBuilder, PermissionFlagsBits, InteractionType, MessageFlags } = require('discord.js');
 const { RankRoleView, TierSelectView } = require('../components/rankRoleView');
 const { RANK_ROLES } = require('../utils/constants');
@@ -9,7 +9,9 @@ module.exports = {
         .setDescription('自分にランクのロールを付与するためのパネルを表示します。(管理者のみ設置可能)')
         .setDefaultMemberPermissions(PermissionFlagsBits.ManageRoles),
     async execute(interaction, client) {
-        if (interaction.type === InteractionType.MessageComponent) {
+        // ▼▼▼ インタラクションのタイプで処理を分岐 ▼▼▼
+        if (interaction.isMessageComponent()) {
+            // --- ボタンやプルダウンが操作された場合の処理 ---
             const member = interaction.member;
             const guild = interaction.guild;
             if (interaction.customId.startsWith('rank_category_')) {
@@ -19,11 +21,10 @@ module.exports = {
                 await interaction.reply({ 
                     content: "下のプルダウンから詳細なランクを選択してください。", 
                     components: [view], 
-                    flags: MessageFlags.Ephemeral // ephemeral: true から変更
+                    flags: MessageFlags.Ephemeral
                 });
 
             } else if (interaction.customId === 'tier_select') {
-                // ▼▼▼ ephemeral の書き方を修正 ▼▼▼
                 await interaction.deferReply({ flags: MessageFlags.Ephemeral });
                 const selectedRoleName = interaction.values[0];
                 const rolesToRemove = member.roles.cache.filter(role => RANK_ROLES.hasOwnProperty(role.name));
@@ -48,15 +49,22 @@ module.exports = {
                 } catch (e) {
                     await interaction.followUp({ content: "❌ BOTにあなたへロールを付与する権限がありません。", flags: MessageFlags.Ephemeral });
                 }
-                // ▲▲▲ ここまで修正 ▲▲▲
             }
-        } else {
+        } else if (interaction.isChatInputCommand()) {
+            // --- スラッシュコマンドが実行された場合の処理 ---
+            
+            // ▼▼▼ まず deferReply で応答を予約する ▼▼▼
+            await interaction.deferReply({ ephemeral: false }); // ephemeral: false で全員に見えるように
+
             const embed = new EmbedBuilder()
                 .setTitle("💎 ランク設定")
                 .setDescription("下のボタンから自分のランクを選択してください。")
                 .setColor(0x800080);
             const view = new RankRoleView();
-            await interaction.reply({ embeds: [embed], components: view.components });
+
+            // ▼▼▼ followUp で最終的なメッセージを送信する ▼▼▼
+            await interaction.followUp({ embeds: [embed], components: view.components });
         }
+        // ▲▲▲ ここまで修正 ▲▲▲
     },
 };
