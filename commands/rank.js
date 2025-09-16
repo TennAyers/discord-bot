@@ -23,16 +23,26 @@ module.exports = {
 
         const member = interaction.member;
         const guild = interaction.guild;
-
-        if (interaction.customId.startsWith('rank_category_')) {
+        
+        // IDのチェックを "rank:rank_category_" に変更
+        if (interaction.customId.startsWith('rank:rank_category_')) {
             const rankCategory = interaction.customId.split('_').pop();
             const view = new TierSelectView(rankCategory);
+            
+            // TierSelectViewでエラーが発生した場合の対応
+            if (view.components.length === 0) {
+                await interaction.reply({ content: "❌ ランクの選択肢を生成中にエラーが発生しました。Botのログを確認してください。", ephemeral: true });
+                return;
+            }
+
             await interaction.reply({
                 content: "下のプルダウンから詳細なランクを選択してください。",
                 components: view.components,
                 flags: MessageFlags.Ephemeral
             });
-        } else if (interaction.customId === 'tier_select') {
+        } 
+        // IDのチェックを "rank:tier_select" に変更
+        else if (interaction.customId === 'rank:tier_select') {
             await interaction.deferReply({ ephemeral: true });
             const selectedRoleName = interaction.values[0];
             const rolesToRemove = member.roles.cache.filter(role => RANK_ROLES.hasOwnProperty(role.name));

@@ -2,7 +2,7 @@ const { Client, Collection, Events, GatewayIntentBits, ActivityType } = require(
 const fs = require('node:fs');
 const path = require('node:path');
 require('dotenv').config();
-const { loadSettings } = require('./settings'); // settings.jsをインポート
+const { loadSettings } = require('./settings');
 
 const client = new Client({
     intents: [
@@ -17,30 +17,27 @@ const client = new Client({
 
 client.commands = new Collection();
 client.lobbies = new Collection();
-client.settings = loadSettings(); // 設定を読み込んでclientに格納
+client.settings = loadSettings();
 
-//-----------コマンドを読み込む--------------------------
-const slashcommandsPath = path.join(__dirname, 'commands');
-const slashcommandFiles = fs.readdirSync(slashcommandsPath).filter(file => file.endsWith('.js'));
-
-for (const file of slashcommandFiles) {
-    const slashfilePath = path.join(slashcommandsPath, file);
-    const command = require(slashfilePath);
+const commandsPath = path.join(__dirname, 'commands');
+const commandFiles = fs.readdirSync(commandsPath).filter(file => file.endsWith('.js'));
+for (const file of commandFiles) {
+    const filePath = path.join(commandsPath, file);
+    const command = require(filePath);
     if ('data' in command && 'execute' in command) {
         client.commands.set(command.data.name, command);
         console.log(`-> [Loaded Command] ${command.data.name}`);
     } else {
-        console.log(`[WARNING] The command at ${slashfilePath} is missing a required "data" or "execute" property.`);
+        console.log(`[WARNING] The command at ${filePath} is missing a required "data" or "execute" property.`);
     }
 }
 
-//-----------イベントを読み込む--------------------------
 const eventsPath = path.join(__dirname, 'events');
 const eventsFiles = fs.readdirSync(eventsPath).filter(file => file.endsWith('.js'));
-
 for (const file of eventsFiles) {
-    const eventfilePath = path.join(eventsPath, file);
-    const event = require(eventfilePath);
+    const filePath = path.join(eventsPath, file);
+    const event = require(filePath);
+    if (event.name === Events.InteractionCreate) continue; // interactionCreate.jsを無視
     if (event.once) {
         client.once(event.name, (...args) => event.execute(...args, client));
     } else {
@@ -49,28 +46,25 @@ for (const file of eventsFiles) {
     console.log(`-> [Loaded Event] ${event.name}`);
 }
 
-//-----------インタラクションを処理する--------------------------
-// ▼▼▼ ここから修正 ▼▼▼
 client.on(Events.InteractionCreate, async interaction => {
-    // スラッシュコマンドか、メッセージコンポーネント（ボタン・プルダウン）でなければ何もしない
     if (!interaction.isChatInputCommand() && !interaction.isMessageComponent()) return;
 
-    // コンポーネント操作の場合、元のメッセージを送信したコマンド名を取得
-    const commandName = interaction.isChatInputCommand() ? interaction.commandName : interaction.message.interaction?.commandName;
+    let commandName;
+    if (interaction.isChatInputCommand()) {
+        commandName = interaction.commandName;
+    } else {
+        // コンポーネントのID (例: "rank:tier_select") からコマンド名を抜き出す
+        commandName = interaction.customId.split(':')[0];
+    }
 
     const command = client.commands.get(commandName);
 
     if (!command) {
-        console.error(`No command matching ${commandName} was found.`);
-        // 古いボタンなどでコマンドが見つからない場合のエラーメッセージ
-        if(interaction.isMessageComponent()){
-            await interaction.update({content: "この操作はもう使えません。", components: []}).catch(console.error);
-        }
+        console.error(`No command matching "${commandName}" was found.`);
         return;
     }
 
     try {
-        // 該当するコマンドのexecuteを実行
         await command.execute(interaction, client);
     } catch (error) {
         console.error(`Error executing ${commandName}`);
@@ -82,22 +76,10 @@ client.on(Events.InteractionCreate, async interaction => {
         }
     }
 });
-// ▲▲▲ ここまで修正 ▲▲▲
 
-
-client.once(Events.ClientReady, async c => {
+client.once(Events.ClientReady, c => {
     console.log(`Ready! Logged in as ${c.user.tag}`);
-    try {
-        await client.application.commands.set(client.commands.map(cmd => cmd.data));
-        console.log(`Successfully reloaded ${client.commands.size} application (/) commands.`);
-    } catch (error) {
-        console.error('Failed to reload application (/) commands:', error);
-    }
-    const activity = {
-        type: ActivityType.Watching,
-        name: "サーバーを監視中"
-    };
-    client.user.setPresence({ activities: [activity], status: 'online' });
+    // 他のreadyイベントと重複しないよう、コマンド登録はここに集約しない
 });
 
 client.login(process.env.TOKEN);
