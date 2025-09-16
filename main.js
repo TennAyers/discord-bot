@@ -1,8 +1,7 @@
-const { Client, Collection, Events, GatewayIntentBits, ActivityType } = require('discord.js');
+const { Client, Collection, Events, GatewayIntentBits, ActivityType, MessageFlags } = require('discord.js');
 const fs = require('node:fs');
 const path = require('node:path');
 require('dotenv').config();
-const { loadSettings } = require('./settings');
 
 const client = new Client({
     intents: [
@@ -17,7 +16,6 @@ const client = new Client({
 
 client.commands = new Collection();
 client.lobbies = new Collection();
-client.settings = loadSettings();
 
 //-----------コマンドを読み込む--------------------------
 const slashcommandsPath = path.join(__dirname, 'commands');
@@ -51,36 +49,53 @@ for (const file of eventsFiles) {
 
 //-----------インタラクションを処理する--------------------------
 client.on(Events.InteractionCreate, async interaction => {
+    if (!interaction.isChatInputCommand() && !interaction.isMessageComponent()) return;
+
     let command;
-    let commandName;
 
     if (interaction.isChatInputCommand()) {
-        commandName = interaction.commandName;
-        command = client.commands.get(commandName);
+        command = interaction.client.commands.get(interaction.commandName);
     } else if (interaction.isMessageComponent()) {
-        if (['ban_map_select', 'draw_map', 'reset_bans'].includes(interaction.customId)) {
-            commandName = 'map';
-        } else if (interaction.customId.startsWith('rank_category_') || interaction.customId === 'tier_select') {
+        const customId = interaction.customId;
+        let commandName;
+
+        if (['rank_category_select', 'tier_select'].some(id => customId.startsWith(id))) {
             commandName = 'rank';
-        } else if (['text-channel-select', 'voice-channel-select', 'save-settings'].includes(interaction.customId)) {
+        } else if (['ban_map_select', 'draw_map', 'reset_bans'].includes(customId)) {
+            commandName = 'map';
+        } else if (customId.startsWith('team_')) {
+            commandName = 'teams';
+        // ▼▼▼ settingsコマンドのIDを追加 ▼▼▼
+        } else if (customId.startsWith('settings_') || customId === 'notification_channel_select') {
             commandName = 'settings';
         }
-        if(commandName) command = client.commands.get(commandName);
+        // ▲▲▲ ここまで修正 ▲▲▲
+        
+        if (commandName) {
+            command = interaction.client.commands.get(commandName);
+        }
     }
 
     if (!command) {
-        console.error(`No command matching interaction was found.`);
+        console.error(`No command matching interaction (${interaction.isChatInputCommand() ? interaction.commandName : interaction.customId}) was found.`);
+        if (!interaction.replied && !interaction.deferred) {
+            try {
+                await interaction.reply({ content: 'この操作に対応するコマンドが見つかりませんでした。', flags: MessageFlags.Ephemeral });
+            } catch (e) {
+                console.error("Failed to reply to unknown interaction:", e);
+            }
+        }
         return;
     }
 
     try {
         await command.execute(interaction, client);
     } catch (error) {
-        console.error(`Error executing ${commandName}`, error);
+        console.error(`Error executing command ${command.data.name}:`, error);
         if (interaction.replied || interaction.deferred) {
-            await interaction.followUp({ content: 'コマンドの実行中にエラーが発生しました。', ephemeral: true }).catch(err => console.error('FollowUp Error:', err));
+            await interaction.followUp({ content: 'コマンドの実行中にエラーが発生しました。', flags: MessageFlags.Ephemeral });
         } else {
-            await interaction.reply({ content: 'コマンドの実行中にエラーが発生しました。', ephemeral: true }).catch(err => console.error('Reply Error:', err));
+            await interaction.reply({ content: 'コマンドの実行中にエラーが発生しました。', flags: MessageFlags.Ephemeral });
         }
     }
 });

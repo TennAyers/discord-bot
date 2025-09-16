@@ -3,9 +3,9 @@ const { MAP_LIST } = require('../utils/constants');
 
 class MapView {
     constructor() {
-        this.components = [];
         this.bannedMaps = [];
-        this.updateComponents();
+        this.components = []; // ActionRowBuilderの配列を保持します
+        this.updateComponents(); // 初期のコンポーネントをセットアップ
     }
 
     createEmbed() {
@@ -25,12 +25,11 @@ class MapView {
     }
 
     updateComponents() {
-        this.components = []; // コンポーネント配列をリセット
+        const rows = [];
         const availableMaps = Object.keys(MAP_LIST).filter(m => !this.bannedMaps.includes(m));
-
-        // プルダウンメニューの行
+        
+        // 抽選対象マップがある場合のみ、選択メニューを表示
         if (availableMaps.length > 0) {
-            const selectMenuRow = new ActionRowBuilder();
             const options = availableMaps.slice(0, 25).map(mapName => ({ label: mapName, value: mapName }));
             const selectMenu = new StringSelectMenuBuilder()
                 .setCustomId('ban_map_select')
@@ -38,16 +37,27 @@ class MapView {
                 .setMinValues(1)
                 .setMaxValues(Math.min(options.length, 25))
                 .addOptions(options);
-            selectMenuRow.addComponents(selectMenu);
-            this.components.push(selectMenuRow);
+            // 選択メニューは単独のActionRowに入れる
+            rows.push(new ActionRowBuilder().addComponents(selectMenu));
         }
 
-        // ボタンの行
         const buttonsRow = new ActionRowBuilder();
-        const drawButton = new ButtonBuilder().setCustomId('draw_map').setLabel('抽選実行！').setStyle(ButtonStyle.Success);
-        const resetButton = new ButtonBuilder().setCustomId('reset_bans').setLabel('BANリセット').setStyle(ButtonStyle.Secondary);
+        const drawButton = new ButtonBuilder()
+            .setCustomId('draw_map')
+            .setLabel('抽選実行！')
+            .setStyle(ButtonStyle.Success)
+            .setDisabled(availableMaps.length === 0); // 抽選できるマップがない場合はボタンを無効化
+
+        const resetButton = new ButtonBuilder()
+            .setCustomId('reset_bans')
+            .setLabel('BANリセット')
+            .setStyle(ButtonStyle.Secondary);
+            
         buttonsRow.addComponents(drawButton, resetButton);
-        this.components.push(buttonsRow);
+        // ボタン用のActionRowを追加
+        rows.push(buttonsRow);
+
+        this.components = rows;
     }
 }
 
