@@ -1,4 +1,4 @@
-const { Client, Collection, Events, GatewayIntentBits, ActivityType } = require('discord.js');
+const { Client, Collection, Events, GatewayIntentBits, MessageFlags } = require('discord.js');
 const fs = require('node:fs');
 const path = require('node:path');
 require('dotenv').config();
@@ -15,15 +15,13 @@ const client = new Client({
     ],
 });
 
-// --- 修正点: 設定を読み込んでclientオブジェクトに格納 ---
+// 設定を読み込んでclientオブジェクトに格納
 client.settings = loadSettings(); 
-// -----------------------------------------
 
 client.commands = new Collection();
 client.lobbies = new Collection();
-// --- 追加: 一時的な設定を保存するためのCollection ---
+// 一時的な設定を保存するためのCollection
 client.tempSettings = new Collection();
-// ---------------------------------------------
 
 //-----------コマンドを読み込む--------------------------
 const slashcommandsPath = path.join(__dirname, 'commands');
@@ -65,49 +63,63 @@ client.on(Events.InteractionCreate, async interaction => {
             return;
         }
         try {
-            // 引数の順番を (interaction, client) に統一
             await command.execute(interaction, client);
         } catch (error) {
             console.error(error);
+            const replyOptions = { content: 'コマンドの実行中にエラーが発生しました。', flags: MessageFlags.Ephemeral };
             if (interaction.replied || interaction.deferred) {
-                await interaction.followUp({ content: 'コマンドの実行中にエラーが発生しました。', ephemeral: true });
+                await interaction.followUp(replyOptions);
             } else {
-                await interaction.reply({ content: 'コマンドの実行中にエラーが発生しました。', ephemeral: true });
+                await interaction.reply(replyOptions);
             }
         }
     } 
-    // --- 追加: セレクトメニューの処理 ---
+    // ▼▼▼ UI操作の処理をここから追加 ▼▼▼
+    // セレクトメニューの処理
     else if (interaction.isStringSelectMenu()) {
-        const [customId, guildId] = interaction.customId.split('_');
+        // customIdから`select-menu-type`と`guildId`を分割
+        const customIdParts = interaction.customId.split('_');
+        const selectMenuType = customIdParts.slice(0, -1).join('_'); // `text-channel-select` など
+        const guildId = customIdParts.pop();
+
+        // 念のため、自分のサーバーのインタラクションか確認
+        if (guildId !== interaction.guild.id) return;
+
         const tempGuildSettings = client.tempSettings.get(interaction.guild.id) || {};
 
-        if (customId === 'text-channel-select') {
+        if (selectMenuType === 'text-channel-select') {
             tempGuildSettings.notificationChannelId = interaction.values[0];
             client.tempSettings.set(interaction.guild.id, tempGuildSettings);
-            await interaction.reply({ content: `✅ 通知チャンネルを <#${interaction.values[0]}> に設定しました。`, ephemeral: true });
-        } else if (customId === 'voice-channel-select') {
+            await interaction.reply({ content: `✅ 通知チャンネルを <#${interaction.values[0]}> に仮設定しました。\n最後に「設定を保存」ボタンを押してください。`, flags: MessageFlags.Ephemeral });
+        } else if (selectMenuType === 'voice-channel-select') {
             tempGuildSettings.voiceChannelIds = interaction.values;
             client.tempSettings.set(interaction.guild.id, tempGuildSettings);
-            await interaction.reply({ content: `✅ 監視対象のボイスチャンネルを ${interaction.values.length} 件設定しました。`, ephemeral: true });
+            await interaction.reply({ content: `✅ 監視対象のボイスチャンネルを ${interaction.values.length} 件仮設定しました。\n最後に「設定を保存」ボタンを押してください。`, flags: MessageFlags.Ephemeral });
         }
     }
-    // --- 追加: ボタンの処理 ---
+    // ボタンの処理
     else if (interaction.isButton()) {
         if (interaction.customId === 'save-settings') {
             const guildSettings = client.tempSettings.get(interaction.guild.id);
             if (!guildSettings || !guildSettings.notificationChannelId || !guildSettings.voiceChannelIds) {
-                return interaction.reply({ content: '❌ 通知チャンネルと監視対象ボイスチャンネルの両方を選択してください。', ephemeral: true });
+                return interaction.reply({ content: '❌ 通知チャンネルと監視対象ボイスチャンネルの両方を選択してください。', flags: MessageFlags.Ephemeral });
             }
+            
+            // client.settingsに保存
             client.settings[interaction.guild.id] = {
                 notification_channel_id: guildSettings.notificationChannelId,
                 voice_channel_ids: guildSettings.voiceChannelIds
             };
+
+            // settings.jsonに書き込み
             saveSettings(client.settings);
+            
+            // 一時設定を削除
             client.tempSettings.delete(interaction.guild.id);
-            await interaction.reply({ content: '💾 設定を保存しました！', ephemeral: true });
+            await interaction.reply({ content: '💾 設定を保存しました！', flags: MessageFlags.Ephemeral });
         }
     }
-    // ------------------------------
+    // ▲▲▲ UI操作の処理はここまで ▲▲▲
 });
 
 client.login(process.env.TOKEN);
