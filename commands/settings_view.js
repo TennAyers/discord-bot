@@ -1,43 +1,45 @@
-const { SlashCommandBuilder, PermissionFlagsBits, EmbedBuilder } = require('discord.js');
+const { ActionRowBuilder, StringSelectMenuBuilder, ButtonBuilder, ButtonStyle } = require('discord.js');
 
-module.exports = {
-    data: new SlashCommandBuilder()
-        .setName('settings_view')
-        .setDescription('現在の通話関連設定を表示します。')
-        .setDefaultMemberPermissions(PermissionFlagsBits.Administrator),
+class SettingsView {
+    constructor(guild) {
+        this.guild = guild;
+    }
 
-    async execute(interaction, client) {
-        const guildId = interaction.guild.id;
-        const settings = client.settings[guildId];
+    async createComponents() {
+        const textChannels = this.guild.channels.cache.filter(
+            ch => ch.type === 0 && ch.permissionsFor(this.guild.members.me).has('SendMessages')
+        );
+        const voiceChannels = this.guild.channels.cache.filter(ch => ch.type === 2);
 
-        if (!settings) {
-            return interaction.reply({ content: '⚙️ このサーバーにはまだ設定がありません。', ephemeral: true });
-        }
+        const textSelectMenu = new StringSelectMenuBuilder()
+            .setCustomId(`text-channel-select_${this.guild.id}`)
+            .setPlaceholder('通知を送るテキストチャンネルを選択...')
+            .addOptions(textChannels.map(ch => ({
+                label: ch.name,
+                value: ch.id
+            })).slice(0, 25));
 
-        const embed = new EmbedBuilder()
-            .setTitle('⚙️ 現在の通話関連設定')
-            .setColor(0x00bfff);
+        const voiceSelectMenu = new StringSelectMenuBuilder()
+            .setCustomId(`voice-channel-select_${this.guild.id}`)
+            .setPlaceholder('監視するボイスチャンネルを複数選択できます...')
+            .setMinValues(1)
+            .setMaxValues(Math.min(voiceChannels.size, 25))
+            .addOptions(voiceChannels.map(ch => ({
+                label: ch.name,
+                value: ch.id
+            })).slice(0, 25));
 
-        // 通話開始通知の設定
-        if (settings.notification_channel_id && settings.voice_channel_ids?.length > 0) {
-            const notifyChannel = interaction.guild.channels.cache.get(settings.notification_channel_id)?.name || '不明なチャンネル';
-            const voiceChannels = settings.voice_channel_ids.map(id => interaction.guild.channels.cache.get(id)?.name || '不明なVC').join('\n');
-            embed.addFields(
-                { name: '通話開始通知チャンネル', value: `\`${notifyChannel}\``, inline: true },
-                { name: '監視対象ボイスチャンネル', value: `\`\`\`\n${voiceChannels}\n\`\`\``, inline: false }
-            );
-        } else {
-             embed.addFields({ name: '通話開始通知', value: '未設定です。' });
-        }
+        const saveButton = new ButtonBuilder()
+            .setCustomId('save-settings')
+            .setLabel('設定を保存')
+            .setStyle(ButtonStyle.Success);
 
-        // 入退室ログの設定
-        if (settings.log_channel_id) {
-            const logChannel = interaction.guild.channels.cache.get(settings.log_channel_id)?.name || '不明なチャンネル';
-            embed.addFields({ name: '入退室ログ出力チャンネル', value: `\`${logChannel}\`` });
-        } else {
-            embed.addFields({ name: '入退室ログ', value: '無効です。' });
-        }
-        
-        await interaction.reply({ embeds: [embed], ephemeral: true });
-    },
-};
+        return [
+            new ActionRowBuilder().addComponents(textSelectMenu),
+            new ActionRowBuilder().addComponents(voiceSelectMenu),
+            new ActionRowBuilder().addComponents(saveButton),
+        ];
+    }
+}
+
+module.exports = { SettingsView };
