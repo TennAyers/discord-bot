@@ -1,4 +1,4 @@
-const { Client, Collection, Events, GatewayIntentBits, ActivityType, MessageFlags } from 'discord.js'; // MessageFlagsを追加
+const { Client, Collection, Events, GatewayIntentBits, ActivityType, MessageFlags } = require('discord.js');
 const fs = require('node:fs');
 const path = require('node:path');
 require('dotenv').config();
@@ -48,7 +48,6 @@ for (const file of eventsFiles) {
 }
 
 //-----------インタラクションを処理する--------------------------
-// ▼▼▼ 全てのコマンドのボタンやメニューに対応できるように修正 ▼▼▼
 client.on(Events.InteractionCreate, async interaction => {
     // スラッシュコマンドか、ボタンやメニューなどのコンポーネント操作でなければ処理を終了
     if (!interaction.isChatInputCommand() && !interaction.isMessageComponent()) return;
@@ -71,9 +70,6 @@ client.on(Events.InteractionCreate, async interaction => {
         } else if (customId.startsWith('team_')) {
             commandName = 'teams';
         } else if (customId.startsWith('settings_')) {
-            // settingsコマンドは複数のファイルに分かれている可能性があるため、
-            // customIdに応じて適切なコマンドを呼び出すようにする
-            // 今回は 'settings' コマンドに集約されていると仮定
             commandName = 'settings';
         }
         // 他にもコンポーネントを使うコマンドがあれば、上記に else if を追加していく
@@ -85,7 +81,6 @@ client.on(Events.InteractionCreate, async interaction => {
 
     if (!command) {
         console.error(`No command matching interaction (${interaction.isChatInputCommand() ? interaction.commandName : interaction.customId}) was found.`);
-        // 応答がまだされていない場合のみエラーメッセージを送信
         if (!interaction.replied && !interaction.deferred) {
             try {
                 await interaction.reply({ content: 'この操作に対応するコマンドが見つかりませんでした。', flags: MessageFlags.Ephemeral });
@@ -107,7 +102,6 @@ client.on(Events.InteractionCreate, async interaction => {
         }
     }
 });
-// ▲▲▲ ここまで修正 ▲▲▲
 
 
 client.once(Events.ClientReady, async c => {
