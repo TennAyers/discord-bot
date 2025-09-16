@@ -51,15 +51,18 @@ for (const file of eventsFiles) {
 
 //-----------インタラクションを処理する--------------------------
 client.on(Events.InteractionCreate, async interaction => {
+    // スラッシュコマンド、ボタン、メニュー以外の操作は無視
     if (!interaction.isChatInputCommand() && !interaction.isMessageComponent()) return;
 
     let command;
     let commandName;
 
+    // 操作の種類に応じて、実行すべきコマンド名を取得
     if (interaction.isChatInputCommand()) {
         commandName = interaction.commandName;
     } else if (interaction.isMessageComponent()) {
-        // コンポーネントが含まれる元のメッセージを呼び出したコマンド名を取得
+        // コンポーネント（ボタンやメニュー）が含まれる元のメッセージを呼び出したコマンド名を取得
+        // これが最も安定した方法です
         commandName = interaction.message.interaction?.commandName;
     }
 
@@ -69,6 +72,7 @@ client.on(Events.InteractionCreate, async interaction => {
 
     if (!command) {
         console.error(`No command matching interaction (commandName: ${commandName || 'N/A'}, customId: ${interaction.customId || 'N/A'}) was found.`);
+        // ユーザーには応答しないことで、さらなるエラーを防ぐ
         return;
     }
 
