@@ -1,69 +1,80 @@
-const { SlashCommandBuilder, PermissionFlagsBits } = require('discord.js');
-const { SettingsView } = require('../components/settingsView');
-const { saveSettings } = require('../settings');
+// ↓ MessageFlags を discord.js からインポートする
+const { SlashCommandBuilder, EmbedBuilder, PermissionFlagsBits, InteractionType, MessageFlags } = require('discord.js');
+const { RankRoleView, TierSelectView } = require('../components/rankRoleView');
+const { RANK_CATEGORIES, RANK_ROLES } = require('../utils/constants');
 
 module.exports = {
     data: new SlashCommandBuilder()
-        .setName('settings')
-        .setDescription('通話開始通知の設定を行います。')
-        .setDefaultMemberPermissions(PermissionFlagsBits.Administrator),
+        .setName('rank')
+        .setDescription('自分にランクのロールを付与するためのパネルを表示します。(管理者のみ設置可能)')
+        .setDefaultMemberPermissions(PermissionFlagsBits.ManageRoles),
 
-    async execute(interaction) {
-        const client = interaction.client;
+    async execute(interaction, client) {
+        // スラッシュコマンドが実行された時
+        if (interaction.isChatInputCommand()) {
+            const embed = new EmbedBuilder()
+                .setTitle("💎 ランク設定")
+                .setDescription("下のボタンから自分のランクを選択してください。")
+                .setColor(0x800080); //紫色
+            const view = new RankRoleView();
+            await interaction.reply({ embeds: [embed], components: view.components });
+            return;
+        }
+
+        // メッセージコンポーネント（ボタンやプルダウン）が操作された時
+        if (!interaction.isMessageComponent()) return;
+
+        const member = interaction.member;
         const guild = interaction.guild;
-        const guildId = guild.id;
 
-        const currentSettings = client.settings[guildId] || {};
-        const settingsView = new SettingsView(guild, currentSettings);
+        // カテゴリボタン（アイアン、ブロンズなど）が押された時
+        if (interaction.customId.startsWith('rank_category_')) {
+            const rankCategory = interaction.customId.split('_').pop();
+            const view = new TierSelectView(rankCategory);
 
-        const message = await interaction.reply({
-            content: "通話開始通知の設定を行います。\n現在の設定が表示されています。",
-            components: await settingsView.createComponents(),
-            ephemeral: true,
-            fetchReply: true
-        });
+            await interaction.reply({
+                content: "下のプルダウンから詳細なランクを選択してください。",
+                components: [view],
+                flags: MessageFlags.Ephemeral // ephemeral: true から変更
+            });
+        }
+        // ティア選択プルダウン（アイアン1、アイアン2など）が選択された時
+        else if (interaction.customId === 'tier_select') {
+            // 先に応答を保留し、「考え中...」と表示させる（ephemeral: true で本人にしか見えない）
+            await interaction.deferReply({ ephemeral: true });
 
-        const filter = i => i.user.id === interaction.user.id;
-        const collector = message.createMessageComponentCollector({ filter, time: 120000 }); // 2分間待つ
+            const selectedRoleName = interaction.values[0];
+            const rolesToRemove = member.roles.cache.filter(role => RANK_ROLES.hasOwnProperty(role.name));
 
-        let selectedTextChannelId = currentSettings.notification_channel_id || null;
-        let selectedVoiceChannelIds = currentSettings.voice_channel_ids || [];
-
-        collector.on('collect', async i => {
-            
-            if (i.customId === 'text-channel-select') {
-                selectedTextChannelId = i.values[0];
-                // 選択を反映させるためにUIを更新
-                const updatedView = new SettingsView(guild, { notification_channel_id: selectedTextChannelId, voice_channel_ids: selectedVoiceChannelIds });
-                await i.update({ components: await updatedView.createComponents() });
-
-            } else if (i.customId === 'voice-channel-select') {
-                selectedVoiceChannelIds = i.values;
-                const updatedView = new SettingsView(guild, { notification_channel_id: selectedTextChannelId, voice_channel_ids: selectedVoiceChannelIds });
-                await i.update({ components: await updatedView.createComponents() });
-                
-            } else if (i.customId === 'save-settings') {
-                if (!selectedTextChannelId || selectedVoiceChannelIds.length === 0) {
-                     await i.reply({ content: '⚠️ テキストチャンネルと、監視するボイスチャンネルを最低1つは選択してください。', ephemeral: true});
-                    return;
+            // 既存のランクロールがあれば削除
+            if (rolesToRemove.size > 0) {
+                try {
+                    await member.roles.remove(rolesToRemove, '新しいランクに変更するため');
+                } catch (e) {
+                    // 保留した応答を編集してエラーメッセージを表示
+                    return interaction.editReply({ content: "❌ BOTにあなたのロールを変更する権限がありません。" });
                 }
-
-                client.settings[guildId] = {
-                    notification_channel_id: selectedTextChannelId,
-                    voice_channel_ids: selectedVoiceChannelIds,
-                };
-
-                saveSettings(client.settings);
-                await i.update({ content: '✅ 設定を保存しました！', components: [] });
-                collector.stop();
             }
-        });
 
-        collector.on('end', (collected, reason) => {
-            if (reason === 'time') {
-                interaction.editReply({ content: '🕒 タイムアウトしました。設定を続ける場合は、もう一度コマンドを実行してください。', components: [] });
+            // 付与するロールを探す
+            let roleToAdd = guild.roles.cache.find(role => role.name === selectedRoleName);
+
+            // ロールが存在しなければ作成
+            if (!roleToAdd) {
+                try {
+                    roleToAdd = await guild.roles.create({ name: selectedRoleName, permissions: [], mentionable: true });
+                } catch (e) {
+                    return interaction.editReply({ content: "❌ BOTにロールを作成する権限がありません。" });
+                }
             }
-        });
+
+            // 新しいロールを付与
+            try {
+                await member.roles.add(roleToAdd, 'ランク設定コマンドによる付与');
+                await interaction.editReply({ content: `✅ あなたのランクを「${selectedRoleName}」に設定しました！` });
+            } catch (e) {
+                await interaction.editReply({ content: "❌ BOTにあなたへロールを付与する権限がありません。" });
+            }
+        }
     },
 };
-

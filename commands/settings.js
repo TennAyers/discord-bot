@@ -11,11 +11,9 @@ module.exports = {
         .setDescription('通話開始通知の設定を行います。')
         .setDefaultMemberPermissions(PermissionFlagsBits.Administrator),
 
-    // ▼▼▼ 全体を修正 ▼▼▼
     async execute(interaction, client) {
         // スラッシュコマンドが実行された時
-        if (interaction.type === InteractionType.ApplicationCommand) {
-            // 現在の設定を読み込んで、一時保存領域にセット
+        if (interaction.isChatInputCommand()) {
             const currentSettings = client.settings[interaction.guild.id] || {};
             userSelections.set(interaction.user.id, {
                 notificationChannelId: currentSettings.notificationChannelId,
@@ -23,7 +21,7 @@ module.exports = {
             });
 
             await interaction.reply({
-                content: "通話開始通知の設定を行います。",
+                content: "通話開始通知の設定を行います。\n現在の設定を反映したメニューを表示しました。",
                 components: await new SettingsView(interaction.guild).createComponents(),
                 ephemeral: true,
             });
@@ -33,6 +31,7 @@ module.exports = {
         // メッセージコンポーネント（ボタンやプルダウン）が操作された時
         if (!interaction.isMessageComponent()) return;
 
+        // 一時保存領域からユーザーの選択状況を取得
         const selection = userSelections.get(interaction.user.id);
         if (!selection) {
             await interaction.update({ content: "設定セッションの有効期限が切れました。お手数ですが、もう一度 `/settings` コマンドを実行してください。", components: [] });
@@ -42,21 +41,24 @@ module.exports = {
         // プルダウンメニュー（テキストチャンネル選択）
         if (interaction.customId === 'text-channel-select') {
             selection.notificationChannelId = interaction.values[0];
-            await interaction.reply({ content: `✅ 通知チャンネルを <#${interaction.values[0]}> に仮選択しました。`, ephemeral: true });
+            // 操作には応答済みであることをDiscordに伝える（メッセージは変更しない）
+            await interaction.deferUpdate();
         }
         // プルダウンメニュー（ボイスチャンネル選択）
         else if (interaction.customId === 'voice-channel-select') {
             selection.voiceChannelIds = interaction.values;
-            await interaction.reply({ content: `✅ 監視ボイスチャンネルを ${interaction.values.length} 件仮選択しました。`, ephemeral: true });
+            await interaction.deferUpdate();
         }
         // ボタン（設定を保存）
         else if (interaction.customId === 'save-settings') {
             if (!selection.notificationChannelId || selection.voiceChannelIds.length === 0) {
+                 // updateではなく、followUpで一時的なエラーメッセージを出す
                 await interaction.reply({ content: '❌ 通知用チャンネルと、監視対象のボイスチャンネルを両方選択してください。', ephemeral: true });
                 return;
             }
 
             const guildId = interaction.guild.id;
+            // サーバーごとの設定オブジェクトがなければ作成
             if (!client.settings[guildId]) {
                 client.settings[guildId] = {};
             }
@@ -68,12 +70,5 @@ module.exports = {
 
             await interaction.update({ content: '✔️ 設定を保存しました！', components: [] });
         }
-
-        collector.on('end', (collected, reason) => {
-            if (reason === 'time') {
-                interaction.editReply({ content: '🕒 タイムアウトしました。設定を続ける場合は、もう一度コマンドを実行してください。', components: [] });
-            }
-        });
     },
 };
-
