@@ -1,4 +1,5 @@
-const { SlashCommandBuilder, EmbedBuilder, AttachmentBuilder } = require('discord.js');
+
+const { SlashCommandBuilder, InteractionType, AttachmentBuilder } = require('discord.js');
 const { MapView } = require('../components/mapView');
 const { MAP_LIST } = require('../utils/constants');
 const path = require('node:path');

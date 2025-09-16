@@ -16,9 +16,10 @@ app.get("/", (req, res) => {
 })
 
 // サーバーを起動
+
 app.listen(3000, () => {
-    console.log(`サーバーを開きました`);
-  });
+  console.log(`サーバーがポート3000で起動しました。`);
+});
   
   if (process.env.TOKEN == undefined || process.env.TOKEN == "") {
     console.log("TOKENを設定してください");

@@ -2,6 +2,7 @@ const { Client, Collection, Events, GatewayIntentBits } = require('discord.js');
 const fs = require('node:fs');
 const path = require('node:path');
 require('dotenv').config();
+const { loadSettings } = require('./settings'); // settings.jsをインポート
 
 const client = new Client({
     intents: [
@@ -16,7 +17,7 @@ const client = new Client({
 
 client.commands = new Collection();
 client.lobbies = new Collection();
-client.settings = require('./settings').loadSettings();
+client.settings = loadSettings(); // 設定を読み込んでclientに格納
 
 //-----------コマンドを読み込む--------------------------
 const commandsPath = path.join(__dirname, 'commands');

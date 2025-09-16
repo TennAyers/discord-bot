@@ -7,7 +7,7 @@ module.exports = {
         .setName('settings')
         .setDescription('通話開始通知の設定を行います。')
         .setDefaultMemberPermissions(PermissionFlagsBits.Administrator),
-
+        
     async execute(interaction) {
         const client = interaction.client;
         const guild = interaction.guild;
