@@ -1,4 +1,4 @@
-const { Client, Collection, Events, GatewayIntentBits, ActivityType, MessageFlags } = require('discord.js'); // MessageFlagsをインポート
+const { Client, Collection, Events, GatewayIntentBits, ActivityType, MessageFlags } from 'discord.js'; // MessageFlagsを追加
 const fs = require('node:fs');
 const path = require('node:path');
 require('dotenv').config();
@@ -48,8 +48,11 @@ for (const file of eventsFiles) {
 }
 
 //-----------インタラクションを処理する--------------------------
-// ▼▼▼ ボタンやプルダウンにも対応できるように修正 ▼▼▼
+// ▼▼▼ 全てのコマンドのボタンやメニューに対応できるように修正 ▼▼▼
 client.on(Events.InteractionCreate, async interaction => {
+    // スラッシュコマンドか、ボタンやメニューなどのコンポーネント操作でなければ処理を終了
+    if (!interaction.isChatInputCommand() && !interaction.isMessageComponent()) return;
+
     let command;
 
     if (interaction.isChatInputCommand()) {
@@ -57,36 +60,46 @@ client.on(Events.InteractionCreate, async interaction => {
         command = interaction.client.commands.get(interaction.commandName);
     } else if (interaction.isMessageComponent()) {
         // ボタンやプルダウンメニューの場合
-        // customIdから、どのコマンドに属するかを判断する（今回はrankコマンドに決め打ち）
-        // 注: 他のコマンドでもコンポーネントを使う場合は、より良い方法でコマンドを特定する必要があります。
+        // customIdの接頭辞を見て、どのコマンドのコンポーネントかを判断する
         const customId = interaction.customId;
-        if (customId.startsWith('rank_category_') || customId === 'tier_select') {
-            command = interaction.client.commands.get('rank');
-        } else {
-            console.error(`No command matching component with customId ${customId} was found.`);
-            // 知らないコンポーネントの場合は、エラーを返して終了
-            try {
-                await interaction.reply({ content: 'この操作には対応していません。', flags: MessageFlags.Ephemeral });
-            } catch (e) {
-                console.error("Failed to reply to unknown component interaction:", e);
-            }
-            return;
+        let commandName;
+
+        if (customId.startsWith('rank_') || customId.startsWith('tier_')) {
+            commandName = 'rank';
+        } else if (customId.startsWith('map_')) {
+            commandName = 'map';
+        } else if (customId.startsWith('team_')) {
+            commandName = 'teams';
+        } else if (customId.startsWith('settings_')) {
+            // settingsコマンドは複数のファイルに分かれている可能性があるため、
+            // customIdに応じて適切なコマンドを呼び出すようにする
+            // 今回は 'settings' コマンドに集約されていると仮定
+            commandName = 'settings';
         }
-    } else {
-        // 対応しないインタラクションタイプの場合はここで処理を終了
-        return;
+        // 他にもコンポーネントを使うコマンドがあれば、上記に else if を追加していく
+
+        if (commandName) {
+            command = interaction.client.commands.get(commandName);
+        }
     }
-    
+
     if (!command) {
-        console.error(`No command matching the interaction was found.`);
+        console.error(`No command matching interaction (${interaction.isChatInputCommand() ? interaction.commandName : interaction.customId}) was found.`);
+        // 応答がまだされていない場合のみエラーメッセージを送信
+        if (!interaction.replied && !interaction.deferred) {
+            try {
+                await interaction.reply({ content: 'この操作に対応するコマンドが見つかりませんでした。', flags: MessageFlags.Ephemeral });
+            } catch (e) {
+                console.error("Failed to reply to unknown interaction:", e);
+            }
+        }
         return;
     }
 
     try {
         await command.execute(interaction, client);
     } catch (error) {
-        console.error(error);
-        // ▼▼▼ ephemeral の書き方を修正 ▼▼▼
+        console.error(`Error executing command ${command.data.name}:`, error);
         if (interaction.replied || interaction.deferred) {
             await interaction.followUp({ content: 'コマンドの実行中にエラーが発生しました。', flags: MessageFlags.Ephemeral });
         } else {
