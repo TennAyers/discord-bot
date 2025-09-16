@@ -6,28 +6,41 @@ module.exports = {
         .setName('list')
         .setDescription('VCの参加者リストを表示し、ロビーを作成します。'),
     async execute(interaction, client) {
+        // コマンド実行者がVCに参加しているかチェック
         if (!interaction.member.voice.channel) {
             return interaction.reply({ content: "❌ まずVCに参加してください。", ephemeral: true });
         }
+
+        // VCに参加しているBOT以外のユーザーを取得
         const players = interaction.member.voice.channel.members.filter(m => !m.user.bot);
+
+        // VCに誰もいなければエラーメッセージを返す
         if (players.size === 0) {
             return interaction.reply({ content: "❌ VCに誰もいません。", ephemeral: true });
         }
         
-        // client.lobbiesにプレイヤー情報を保存
+        // client.lobbies にサーバーIDをキーとしてプレイヤー情報を保存
         client.lobbies.set(interaction.guild.id, {
-            players: players.map(m => m),
+            players: players.map(m => m), // CollectionをArrayに変換して保存
             spectator: null,
             combinations: []
         });
 
+        // 参加者リストを整形して作成
+        const playerListText = players.map((player, index) => {
+            const rankInfo = getPlayerRank(player);
+            return `**${index + 1}.** \`${player.displayName}\` (\`${rankInfo.name}\`)`;
+        }).join('\n');
+
+        // 埋め込みメッセージを作成
         const embed = new EmbedBuilder()
             .setTitle("👥 参加者リスト")
-            .setColor(0x0000ff)
-            .setDescription(players.map((p, i) => `**${i + 1}.** ${p.displayName} (\`${getPlayerRank(p).name}\`)`).join('\n'));
+            .setColor(0x0000ff) // 青色
+            .setDescription(playerListText);
         
         embed.setFooter({ text: `合計: ${players.size}人 | 次に /teams を実行してください。` });
         
+        // 埋め込みメッセージで応答
         await interaction.reply({ embeds: [embed] });
     },
 };

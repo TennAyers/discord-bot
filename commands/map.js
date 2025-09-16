@@ -52,14 +52,17 @@ module.exports = {
                     .setImage(`attachment://${imageFileName}`)
                     .setFields([]);
 
-                // 全てのコンポーネントを無効化
-                const disabledComponents = interaction.message.components.map(actionRow => {
-                    return new ActionRowBuilder().addComponents(
-                        actionRow.components.map(component => component.setDisabled(true))
-                    );
+                // ★★★ ここからが修正点 ★★★
+                // コンポーネントを再生成し、すべてを無効化する
+                const finalMapView = new MapView();
+                finalMapView.bannedMaps = mapView.bannedMaps;
+                finalMapView.updateComponents(); // コンポーネントを再構築
+                const disabledComponents = finalMapView.components.map(row => {
+                    row.components.forEach(comp => comp.setDisabled(true));
+                    return row;
                 });
+                // ★★★ ここまでが修正点 ★★★
                 
-                // editReply を使ってファイル付きでメッセージを編集
                 await interaction.editReply({ embeds: [embed], components: disabledComponents, files: [file] });
 
             } else if (interaction.isButton() && interaction.customId === 'reset_bans') {
