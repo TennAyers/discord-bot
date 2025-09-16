@@ -13,7 +13,7 @@ module.exports = {
 
     async execute(interaction, client) {
         // スラッシュコマンドで呼び出された場合
-        if (interaction.type === InteractionType.ApplicationCommand) {
+        if (interaction.isChatInputCommand()) {
             tempSettings[interaction.guild.id] = {
                 notification_channel_id: null,
                 voice_channel_ids: []
@@ -37,12 +37,12 @@ module.exports = {
             // テキストチャンネル選択
             if (interaction.customId === 'text-channel-select') {
                 tempSettings[guildId].notification_channel_id = interaction.values[0];
-                await interaction.reply({ content: `✅ 通知チャンネルを <#${interaction.values[0]}> に設定しました。`, flags: MessageFlags.Ephemeral });
+                await interaction.deferUpdate(); // メッセージを出さずに操作を完了
             }
             // ボイスチャンネル選択
             else if (interaction.customId === 'voice-channel-select') {
                 tempSettings[guildId].voice_channel_ids = interaction.values;
-                await interaction.reply({ content: `✅ 監視対象のVCを ${interaction.values.length} 件設定しました。`, flags: MessageFlags.Ephemeral });
+                await interaction.deferUpdate(); // メッセージを出さずに操作を完了
             }
             // 保存ボタン
             else if (interaction.customId === 'save-settings') {
