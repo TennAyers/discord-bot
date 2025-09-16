@@ -48,32 +48,29 @@ for (const file of eventsFiles) {
 }
 
 //-----------インタラクションを処理する--------------------------
+// ▼▼▼ ボタンIDの判定ロジックを修正 ▼▼▼
 client.on(Events.InteractionCreate, async interaction => {
-    // スラッシュコマンドか、ボタンやメニューなどのコンポーネント操作でなければ処理を終了
     if (!interaction.isChatInputCommand() && !interaction.isMessageComponent()) return;
 
     let command;
 
     if (interaction.isChatInputCommand()) {
-        // スラッシュコマンドの場合
         command = interaction.client.commands.get(interaction.commandName);
     } else if (interaction.isMessageComponent()) {
-        // ボタンやプルダウンメニューの場合
-        // customIdの接頭辞を見て、どのコマンドのコンポーネントかを判断する
         const customId = interaction.customId;
         let commandName;
 
-        if (customId.startsWith('rank_') || customId.startsWith('tier_')) {
+        // customId に応じてコマンドを特定
+        if (['rank_category_select', 'tier_select'].some(id => customId.startsWith(id))) {
             commandName = 'rank';
-        } else if (customId.startsWith('map_')) {
+        } else if (['ban_map_select', 'draw_map', 'reset_bans'].includes(customId)) {
             commandName = 'map';
         } else if (customId.startsWith('team_')) {
             commandName = 'teams';
         } else if (customId.startsWith('settings_')) {
             commandName = 'settings';
         }
-        // 他にもコンポーネントを使うコマンドがあれば、上記に else if を追加していく
-
+        
         if (commandName) {
             command = interaction.client.commands.get(commandName);
         }
@@ -102,6 +99,7 @@ client.on(Events.InteractionCreate, async interaction => {
         }
     }
 });
+// ▲▲▲ ここまで修正 ▲▲▲
 
 
 client.once(Events.ClientReady, async c => {
