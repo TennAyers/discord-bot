@@ -19,8 +19,6 @@ module.exports = {
         // ボタンやメニューで呼び出された場合
         if (interaction.isMessageComponent()) {
             const mapView = new MapView();
-            // 現在のBAN状況を埋め込みメッセージから復元
-            // BAN済みマップがない場合の 'なし' という文字列を考慮
             const bannedField = interaction.message.embeds[0].fields[1].value;
             mapView.bannedMaps = bannedField === 'なし' ? [] : bannedField.split('\n').map(s => s.replace('🚫 ', ''));
 
@@ -31,9 +29,11 @@ module.exports = {
                 await interaction.update({ embeds: [mapView.createEmbed()], components: mapView.components });
 
             } else if (interaction.isButton() && interaction.customId === 'draw_map') {
+                await interaction.deferUpdate(); // 「考え中...」の状態にする
+                
                 const availableMaps = Object.keys(MAP_LIST).filter(m => !mapView.bannedMaps.includes(m));
                 if (availableMaps.length === 0) {
-                    return interaction.reply({ content: "❌ 抽選できるマップがありません！", ephemeral: true });
+                    return interaction.followUp({ content: "❌ 抽選できるマップがありません！", ephemeral: true });
                 }
                 const chosenMap = availableMaps[Math.floor(Math.random() * availableMaps.length)];
                 const imageFileName = MAP_LIST[chosenMap];
@@ -41,7 +41,7 @@ module.exports = {
 
                 if (!fs.existsSync(imagePath)) {
                     console.error(`画像ファイルが見つかりません: ${imagePath}`);
-                    return interaction.update({ content: `⚠️ 画像ファイルが見つかりません: ${chosenMap}`, components: [] });
+                    return interaction.editReply({ content: `⚠️ 画像ファイルが見つかりません: ${chosenMap}`, embeds: [], components: [] });
                 }
 
                 const file = new AttachmentBuilder(imagePath, { name: imageFileName });
@@ -50,15 +50,17 @@ module.exports = {
                     .setDescription(`**選ばれたマップは...**\n# ${chosenMap}`)
                     .setColor(0xffd700)
                     .setImage(`attachment://${imageFileName}`)
-                    .setFields([]); // フィールドをクリア
+                    .setFields([]); // フィールドをクリアして結果だけ表示
 
                 // 全てのコンポーネントを無効化
-                const disabledComponents = interaction.message.components.map(row => {
-                    row.components.forEach(comp => comp.setDisabled(true));
-                    return row;
+                const disabledComponents = interaction.message.components.map(actionRow => {
+                    const newActionRow = new ActionRowBuilder().addComponents(
+                        actionRow.components.map(component => component.setDisabled(true))
+                    );
+                    return newActionRow;
                 });
                 
-                await interaction.update({ embeds: [embed], components: disabledComponents, files: [file] });
+                await interaction.editReply({ embeds: [embed], components: disabledComponents, files: [file] });
 
             } else if (interaction.isButton() && interaction.customId === 'reset_bans') {
                 mapView.bannedMaps = [];

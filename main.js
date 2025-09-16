@@ -2,6 +2,7 @@ const { Client, Collection, Events, GatewayIntentBits, ActivityType } = require(
 const fs = require('node:fs');
 const path = require('node:path');
 require('dotenv').config();
+const { loadSettings } = require('./settings'); // ★★★ この行を追加 ★★★
 
 const client = new Client({
     intents: [
@@ -16,6 +17,7 @@ const client = new Client({
 
 client.commands = new Collection();
 client.lobbies = new Collection();
+client.settings = loadSettings(); // ★★★ この行を追加 ★★★
 
 //-----------コマンドを読み込む--------------------------
 const slashcommandsPath = path.join(__dirname, 'commands');
@@ -49,13 +51,28 @@ for (const file of eventsFiles) {
 
 //-----------インタラクションを処理する--------------------------
 client.on(Events.InteractionCreate, async interaction => {
-    // スラッシュコマンドの場合
-    if (interaction.isChatInputCommand()) {
-        const command = client.commands.get(interaction.commandName);
+    // isMessageComponent() は isButton() や isStringSelectMenu() を含むので、これでOK
+    if (interaction.isChatInputCommand() || interaction.isMessageComponent()) {
+        let command;
+        if (interaction.isChatInputCommand()) {
+            command = client.commands.get(interaction.commandName);
+        }
+        // コンポーネントの場合は、customIdから関連コマンドを特定
+        else if (interaction.isMessageComponent()) {
+            if (['ban_map_select', 'draw_map', 'reset_bans'].includes(interaction.customId)) {
+                command = client.commands.get('map');
+            } else if (interaction.customId.startsWith('rank_category_') || interaction.customId === 'tier_select') {
+                command = client.commands.get('rank');
+            } else if (['text-channel-select', 'voice-channel-select', 'save-settings'].includes(interaction.customId)) {
+                command = client.commands.get('settings');
+            }
+        }
+        
         if (!command) {
-            console.error(`No command matching ${interaction.commandName} was found.`);
+            console.error(`No command matching interaction was found.`);
             return;
         }
+
         try {
             await command.execute(interaction, client);
         } catch (error) {
@@ -63,33 +80,11 @@ client.on(Events.InteractionCreate, async interaction => {
             if (interaction.replied || interaction.deferred) {
                 await interaction.followUp({ content: 'コマンドの実行中にエラーが発生しました。', ephemeral: true });
             } else {
-                await interaction.reply({ content: 'コマンドの実行中にエラーが発生しました。', ephemeral: true });
-            }
-        }
-        return;
-    }
-
-    // ボタンやセレクトメニューの場合
-    if (interaction.isMessageComponent()) {
-        let command;
-        // customId に基づいて、どのコマンドのコンポーネントかを判断
-        if (['ban_map_select', 'draw_map', 'reset_bans'].includes(interaction.customId)) {
-            command = client.commands.get('map');
-        } else if (interaction.customId.startsWith('rank_category_') || interaction.customId === 'tier_select') {
-            command = client.commands.get('rank');
-        } else if (['text-channel-select', 'voice-channel-select', 'save-settings'].includes(interaction.customId)) {
-            command = client.commands.get('settings');
-        }
-
-        if (command) {
-            try {
-                await command.execute(interaction, client);
-            } catch (error) {
-                console.error(`Component Error (${interaction.customId}):`, error);
-                if (!interaction.replied && !interaction.deferred) {
-                    await interaction.reply({ content: 'コンポーネントの処理中にエラーが発生しました。', ephemeral: true }).catch(console.error);
+                // コンポーネント操作に対する返信は update, reply, followUp など状況によるため、エラーキャッチは慎重に
+                if(interaction.isMessageComponent()){
+                     console.error("Component interaction failed, but it was already replied or deferred.");
                 } else {
-                    await interaction.followUp({ content: 'コンポーネントの処理中にエラーが発生しました。', ephemeral: true }).catch(console.error);
+                     await interaction.reply({ content: 'コマンドの実行中にエラーが発生しました。', ephemeral: true });
                 }
             }
         }
