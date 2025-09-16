@@ -2,7 +2,6 @@ const { Client, Collection, Events, GatewayIntentBits, ActivityType } = require(
 const fs = require('node:fs');
 const path = require('node:path');
 require('dotenv').config();
-const { loadSettings } = require('./settings');
 
 const client = new Client({
     intents: [
@@ -17,7 +16,6 @@ const client = new Client({
 
 client.commands = new Collection();
 client.lobbies = new Collection();
-client.settings = loadSettings();
 
 //-----------コマンドを読み込む--------------------------
 const slashcommandsPath = path.join(__dirname, 'commands');
@@ -49,38 +47,57 @@ for (const file of eventsFiles) {
     console.log(`-> [Loaded Event] ${event.name}`);
 }
 
-//-----------インタラクションを処理する--------------------------
+//-----------インタラクションを処理する (修正箇所) --------------------------
 client.on(Events.InteractionCreate, async interaction => {
-    let command;
+    // スラッシュコマンド、ボタン、セレクトメニューなど、あらゆるインタラクションを処理
+    // 元のコマンド名を取得しようと試みる
     let commandName;
 
     if (interaction.isChatInputCommand()) {
         commandName = interaction.commandName;
-        command = client.commands.get(commandName);
     } else if (interaction.isMessageComponent()) {
-        if (['ban_map_select', 'draw_map', 'reset_bans'].includes(interaction.customId)) {
-            commandName = 'map';
-        } else if (interaction.customId.startsWith('rank_category_') || interaction.customId === 'tier_select') {
-            commandName = 'rank';
-        } else if (['text-channel-select', 'voice-channel-select', 'save-settings'].includes(interaction.customId)) {
-            commandName = 'settings';
+        // コンポーネントの場合、元のメッセージを辿ってコマンド名を見つける
+        // これにより、ボットが再起動してもボタンが機能し続ける
+        const originalInteraction = interaction.message.interaction;
+        if (originalInteraction) {
+            commandName = originalInteraction.commandName;
         }
-        if(commandName) command = client.commands.get(commandName);
+    }
+    
+    // それでもコマンド名が不明な場合は、customIdから推測する（rank, mapなど）
+    if (!commandName && interaction.isMessageComponent()) {
+        // customIdの最初の"_"までの部分をコマンド名と仮定 (例: "rank_category_iron" -> "rank")
+        const commandPart = interaction.customId.split('_')[0];
+        if (client.commands.has(commandPart)) {
+            commandName = commandPart;
+        }
     }
 
+    const command = client.commands.get(commandName);
+
     if (!command) {
-        console.error(`No command matching interaction was found.`);
+        // `map` コマンドは特殊なインタラクションIDを持つため、個別に対応
+        if (client.commands.has('map')) {
+             const mapCommand = client.commands.get('map');
+             try {
+                await mapCommand.execute(interaction, client);
+             } catch (e) { /* ignore */ }
+             return;
+        }
+        console.error(`No command matching interaction (commandName: ${commandName}, customId: ${interaction.customId}) was found.`);
         return;
     }
 
     try {
         await command.execute(interaction, client);
     } catch (error) {
-        console.error(`Error executing ${commandName}`, error);
+        console.error(error);
         if (interaction.replied || interaction.deferred) {
-            await interaction.followUp({ content: 'コマンドの実行中にエラーが発生しました。', ephemeral: true }).catch(err => console.error('FollowUp Error:', err));
+            await interaction.followUp({ content: 'コマンドの実行中にエラーが発生しました。', ephemeral: true });
         } else {
-            await interaction.reply({ content: 'コマンドの実行中にエラーが発生しました。', ephemeral: true }).catch(err => console.error('Reply Error:', err));
+            // ここで reply する前に、インタラクションがまだ有効か確認
+            if (!interaction.isRepliable()) return;
+            await interaction.reply({ content: 'コマンドの実行中にエラーが発生しました。', ephemeral: true });
         }
     }
 });

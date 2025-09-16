@@ -7,43 +7,63 @@ module.exports = {
         if (member.user.bot) return;
 
         const guildId = newState.guild.id;
-        if (!client.settings[guildId]) return;
+        const settings = client.settings[guildId];
+        if (!settings) return;
 
-        const serverSettings = client.settings[guildId];
-        const targetVoiceChannelIds = serverSettings.voice_channel_ids || [];
-        const notificationChannelId = serverSettings.notification_channel_id;
+        // --- 1. 通話開始通知ロジック (従来通り) ---
+        const notifyChannelId = settings.notification_channel_id;
+        const targetVcIds = settings.voice_channel_ids || [];
         
-        console.log(`[VoiceStateUpdate] Event triggered for ${member.displayName} in guild ${guildId}`);
+        if (notifyChannelId && targetVcIds.length > 0) {
+            const newChannelId = newState.channelId;
+            const oldChannelId = oldState.channelId;
 
-        if (!targetVoiceChannelIds.length || !notificationChannelId) {
-            console.log('[VoiceStateUpdate] No target channels or notification channel set. Exiting.');
+            if (newChannelId && targetVcIds.includes(newChannelId)) {
+                const nonBotMembers = newState.channel.members.filter(m => !m.user.bot);
+                if (oldChannelId !== newChannelId && nonBotMembers.size === 1) {
+                    const notifyChannel = client.channels.cache.get(notifyChannelId);
+                    if (notifyChannel) {
+                        const embed = new EmbedBuilder()
+                            .setDescription(`**📞 ${member.displayName} が通話を始めました**`)
+                            .setColor('Green');
+                        await notifyChannel.send({ embeds: [embed] });
+                    }
+                }
+            }
+        }
+
+        // --- 2. 管理者向け入退室ログロジック (新規追加) ---
+        const logChannelId = settings.log_channel_id;
+        if (!logChannelId) return;
+
+        const logChannel = client.channels.cache.get(logChannelId);
+        if (!logChannel) {
+            console.warn(`Log channel not found for guild ${guildId}. ID: ${logChannelId}`);
             return;
         }
 
-        const oldChannelId = oldState.channelId;
-        const newChannelId = newState.channelId;
-
-        // 監視対象のボイスチャンネルに参加したかをチェック
-        if (newChannelId && targetVoiceChannelIds.includes(newChannelId)) {
-            console.log(`[VoiceStateUpdate] ${member.displayName} joined a tracked channel: ${newState.channel.name}`);
-            
-            // チャンネルに参加したのが初めてのメンバー（botを除く）かチェック
-            const nonBotMembers = newState.channel.members.filter(m => !m.user.bot);
-            console.log(`[VoiceStateUpdate] Channel has ${nonBotMembers.size} non-bot members.`);
-
-            if (oldChannelId !== newChannelId && nonBotMembers.size === 1) {
-                console.log(`[VoiceStateUpdate] First user condition met. Sending notification.`);
-                const notificationChannel = client.channels.cache.get(notificationChannelId);
-                if (notificationChannel) {
-                    const embed = new EmbedBuilder()
-                        .setDescription(`**📞 ${member.displayName} が通話を始めました**`)
-                        .setColor('Green');
-                    await notificationChannel.send({ embeds: [embed] });
-                    console.log(`[VoiceStateUpdate] Notification sent successfully to #${notificationChannel.name}.`);
-                } else {
-                    console.warn(`[VoiceStateUpdate] Notification channel not found. ID: ${notificationChannelId}`);
-                }
-            }
+        let embed;
+        // 参加
+        if (!oldState.channel && newState.channel) {
+            embed = new EmbedBuilder()
+                .setDescription(`**✅ ${member.displayName}** が \`${newState.channel.name}\` に参加しました。`)
+                .setColor('Blue');
+        }
+        // 退出
+        else if (oldState.channel && !newState.channel) {
+            embed = new EmbedBuilder()
+                .setDescription(`**❌ ${member.displayName}** が \`${oldState.channel.name}\` から退出しました。`)
+                .setColor('Red');
+        }
+        // 移動
+        else if (oldState.channel && newState.channel && oldState.channel.id !== newState.channel.id) {
+            embed = new EmbedBuilder()
+                .setDescription(`**🔄 ${member.displayName}** が \`${oldState.channel.name}\` から \`${newState.channel.name}\` に移動しました。`)
+                .setColor('Grey');
+        }
+        
+        if (embed) {
+            await logChannel.send({ embeds: [embed.setTimestamp()] });
         }
     },
 };
