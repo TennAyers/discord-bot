@@ -39,7 +39,7 @@ class SettingsView {
             .setLabel('設定を保存')
             .setStyle(ButtonStyle.Success);
         
-        // 修正点: `new ActionRowRowBuilder()` を `new ActionRowBuilder()` に修正
+        // ▼▼▼ ここのタイプミスを修正しました ▼▼▼
         return [
             new ActionRowBuilder().addComponents(textSelectMenu),
             new ActionRowBuilder().addComponents(voiceSelectMenu),
