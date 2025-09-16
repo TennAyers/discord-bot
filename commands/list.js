@@ -20,15 +20,20 @@ module.exports = {
         }
         
         // client.lobbies にサーバーIDをキーとしてプレイヤー情報を保存
+        // CollectionをArrayに変換して保存することで、後の処理で扱いやすくします
+        const playerArray = Array.from(players.values());
+        
         client.lobbies.set(interaction.guild.id, {
-            players: players.map(m => m), // CollectionをArrayに変換して保存
-            spectator: null,
+            players: playerArray,
+            spectator: null, // 'spectator' は古いので 'spectators' を使うのが望ましいですが、既存のロジックに合わせています
+            spectators: [],
             combinations: []
         });
 
-        // 参加者リストを整形して作成
-        const playerListText = players.map((player, index) => {
+        // 番号付きの参加者リストを整形して作成
+        const playerListText = playerArray.map((player, index) => {
             const rankInfo = getPlayerRank(player);
+            // ${index + 1}. の部分が通し番号になります
             return `**${index + 1}.** \`${player.displayName}\` (\`${rankInfo.name}\`)`;
         }).join('\n');
 
