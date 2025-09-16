@@ -1,43 +1,47 @@
-const {
-    Events,
-    EmbedBuilder
-} = require('discord.js');
+const { Events, EmbedBuilder } = require('discord.js');
 
 module.exports = {
     name: Events.VoiceStateUpdate,
-    async execute(oldState, newState, client) { // client を引数として受け取るように修正
+    async execute(oldState, newState, client) {
         const member = newState.member;
         if (member.user.bot) return;
 
         const guildId = newState.guild.id;
-        // client.settings から設定を読み込むように修正
         if (!client.settings[guildId]) return;
 
         const serverSettings = client.settings[guildId];
-        // 設定ファイルからキーを 'voice_channel_ids' と 'notification_channel_id' に修正
-        const targetVoiceChannelIds = serverSettings.voiceChannelIds || [];
-        const notificationChannelId = serverSettings.notificationChannelId;
+        const targetVoiceChannelIds = serverSettings.voice_channel_ids || [];
+        const notificationChannelId = serverSettings.notification_channel_id;
+        
+        console.log(`[VoiceStateUpdate] Event triggered for ${member.displayName} in guild ${guildId}`);
 
-
-        if (!targetVoiceChannelIds.length || !notificationChannelId) return;
+        if (!targetVoiceChannelIds.length || !notificationChannelId) {
+            console.log('[VoiceStateUpdate] No target channels or notification channel set. Exiting.');
+            return;
+        }
 
         const oldChannelId = oldState.channelId;
         const newChannelId = newState.channelId;
 
-        // ユーザーが監視対象のボイスチャンネルに参加した時
+        // 監視対象のボイスチャンネルに参加したかをチェック
         if (newChannelId && targetVoiceChannelIds.includes(newChannelId)) {
-            // チャンネルの移動があり、かつ、参加したチャンネルの人数が1人（最初に入った人）の場合
-            if (oldChannelId !== newChannelId && newState.channel.members.size === 1) {
+            console.log(`[VoiceStateUpdate] ${member.displayName} joined a tracked channel: ${newState.channel.name}`);
+            
+            // チャンネルに参加したのが初めてのメンバー（botを除く）かチェック
+            const nonBotMembers = newState.channel.members.filter(m => !m.user.bot);
+            console.log(`[VoiceStateUpdate] Channel has ${nonBotMembers.size} non-bot members.`);
+
+            if (oldChannelId !== newChannelId && nonBotMembers.size === 1) {
+                console.log(`[VoiceStateUpdate] First user condition met. Sending notification.`);
                 const notificationChannel = client.channels.cache.get(notificationChannelId);
                 if (notificationChannel) {
                     const embed = new EmbedBuilder()
                         .setDescription(`**📞 ${member.displayName} が通話を始めました**`)
                         .setColor('Green');
-                    await notificationChannel.send({
-                        embeds: [embed]
-                    });
+                    await notificationChannel.send({ embeds: [embed] });
+                    console.log(`[VoiceStateUpdate] Notification sent successfully to #${notificationChannel.name}.`);
                 } else {
-                    console.warn(`通知チャンネルが見つかりませんでした。ID: ${notificationChannelId}`);
+                    console.warn(`[VoiceStateUpdate] Notification channel not found. ID: ${notificationChannelId}`);
                 }
             }
         }

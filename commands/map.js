@@ -1,4 +1,4 @@
-const { SlashCommandBuilder, InteractionType, AttachmentBuilder } = require('discord.js');
+const { SlashCommandBuilder, InteractionType, AttachmentBuilder, ActionRowBuilder } = require('discord.js');
 const { MapView } = require('../components/mapView');
 const { MAP_LIST } = require('../utils/constants');
 const path = require('node:path');
@@ -29,7 +29,7 @@ module.exports = {
                 await interaction.update({ embeds: [mapView.createEmbed()], components: mapView.components });
 
             } else if (interaction.isButton() && interaction.customId === 'draw_map') {
-                await interaction.deferUpdate(); // 「考え中...」の状態にする
+                await interaction.deferUpdate(); // 応答を遅延
                 
                 const availableMaps = Object.keys(MAP_LIST).filter(m => !mapView.bannedMaps.includes(m));
                 if (availableMaps.length === 0) {
@@ -50,16 +50,16 @@ module.exports = {
                     .setDescription(`**選ばれたマップは...**\n# ${chosenMap}`)
                     .setColor(0xffd700)
                     .setImage(`attachment://${imageFileName}`)
-                    .setFields([]); // フィールドをクリアして結果だけ表示
+                    .setFields([]);
 
                 // 全てのコンポーネントを無効化
                 const disabledComponents = interaction.message.components.map(actionRow => {
-                    const newActionRow = new ActionRowBuilder().addComponents(
+                    return new ActionRowBuilder().addComponents(
                         actionRow.components.map(component => component.setDisabled(true))
                     );
-                    return newActionRow;
                 });
                 
+                // editReply を使ってファイル付きでメッセージを編集
                 await interaction.editReply({ embeds: [embed], components: disabledComponents, files: [file] });
 
             } else if (interaction.isButton() && interaction.customId === 'reset_bans') {
