@@ -1,7 +1,8 @@
-const { Client, Collection, Events, GatewayIntentBits, ActivityType, MessageFlags } = require('discord.js');
+const { Client, Collection, Events, GatewayIntentBits, ActivityType } = require('discord.js');
 const fs = require('node:fs');
 const path = require('node:path');
 require('dotenv').config();
+const { loadSettings, saveSettings } = require('./settings'); // settings.jsをインポート
 
 const client = new Client({
     intents: [
@@ -14,8 +15,15 @@ const client = new Client({
     ],
 });
 
+// --- 修正点: 設定を読み込んでclientオブジェクトに格納 ---
+client.settings = loadSettings(); 
+// -----------------------------------------
+
 client.commands = new Collection();
 client.lobbies = new Collection();
+// --- 追加: 一時的な設定を保存するためのCollection ---
+client.tempSettings = new Collection();
+// ---------------------------------------------
 
 //-----------コマンドを読み込む--------------------------
 const slashcommandsPath = path.join(__dirname, 'commands');
@@ -49,71 +57,57 @@ for (const file of eventsFiles) {
 
 //-----------インタラクションを処理する--------------------------
 client.on(Events.InteractionCreate, async interaction => {
-    if (!interaction.isChatInputCommand() && !interaction.isMessageComponent()) return;
-
-    let command;
-
+    // スラッシュコマンドの処理
     if (interaction.isChatInputCommand()) {
-        command = interaction.client.commands.get(interaction.commandName);
-    } else if (interaction.isMessageComponent()) {
-        const customId = interaction.customId;
-        let commandName;
-
-        if (['rank_category_select', 'tier_select'].some(id => customId.startsWith(id))) {
-            commandName = 'rank';
-        } else if (['ban_map_select', 'draw_map', 'reset_bans'].includes(customId)) {
-            commandName = 'map';
-        } else if (customId.startsWith('team_')) {
-            commandName = 'teams';
-        // ▼▼▼ settingsコマンドのIDを追加 ▼▼▼
-        } else if (customId.startsWith('settings_') || customId === 'notification_channel_select') {
-            commandName = 'settings';
+        const command = client.commands.get(interaction.commandName);
+        if (!command) {
+            console.error(`No command matching ${interaction.commandName} was found.`);
+            return;
         }
-        // ▲▲▲ ここまで修正 ▲▲▲
-        
-        if (commandName) {
-            command = interaction.client.commands.get(commandName);
-        }
-    }
-
-    if (!command) {
-        console.error(`No command matching interaction (${interaction.isChatInputCommand() ? interaction.commandName : interaction.customId}) was found.`);
-        if (!interaction.replied && !interaction.deferred) {
-            try {
-                await interaction.reply({ content: 'この操作に対応するコマンドが見つかりませんでした。', flags: MessageFlags.Ephemeral });
-            } catch (e) {
-                console.error("Failed to reply to unknown interaction:", e);
+        try {
+            // 引数の順番を (interaction, client) に統一
+            await command.execute(interaction, client);
+        } catch (error) {
+            console.error(error);
+            if (interaction.replied || interaction.deferred) {
+                await interaction.followUp({ content: 'コマンドの実行中にエラーが発生しました。', ephemeral: true });
+            } else {
+                await interaction.reply({ content: 'コマンドの実行中にエラーが発生しました。', ephemeral: true });
             }
         }
-        return;
-    }
+    } 
+    // --- 追加: セレクトメニューの処理 ---
+    else if (interaction.isStringSelectMenu()) {
+        const [customId, guildId] = interaction.customId.split('_');
+        const tempGuildSettings = client.tempSettings.get(interaction.guild.id) || {};
 
-    try {
-        await command.execute(interaction, client);
-    } catch (error) {
-        console.error(`Error executing command ${command.data.name}:`, error);
-        if (interaction.replied || interaction.deferred) {
-            await interaction.followUp({ content: 'コマンドの実行中にエラーが発生しました。', flags: MessageFlags.Ephemeral });
-        } else {
-            await interaction.reply({ content: 'コマンドの実行中にエラーが発生しました。', flags: MessageFlags.Ephemeral });
+        if (customId === 'text-channel-select') {
+            tempGuildSettings.notificationChannelId = interaction.values[0];
+            client.tempSettings.set(interaction.guild.id, tempGuildSettings);
+            await interaction.reply({ content: `✅ 通知チャンネルを <#${interaction.values[0]}> に設定しました。`, ephemeral: true });
+        } else if (customId === 'voice-channel-select') {
+            tempGuildSettings.voiceChannelIds = interaction.values;
+            client.tempSettings.set(interaction.guild.id, tempGuildSettings);
+            await interaction.reply({ content: `✅ 監視対象のボイスチャンネルを ${interaction.values.length} 件設定しました。`, ephemeral: true });
         }
     }
-});
-
-
-client.once(Events.ClientReady, async c => {
-    console.log(`Ready! Logged in as ${c.user.tag}`);
-    try {
-        await client.application.commands.set(client.commands.map(cmd => cmd.data));
-        console.log(`Successfully reloaded ${client.commands.size} application (/) commands.`);
-    } catch (error) {
-        console.error('Failed to reload application (/) commands:', error);
+    // --- 追加: ボタンの処理 ---
+    else if (interaction.isButton()) {
+        if (interaction.customId === 'save-settings') {
+            const guildSettings = client.tempSettings.get(interaction.guild.id);
+            if (!guildSettings || !guildSettings.notificationChannelId || !guildSettings.voiceChannelIds) {
+                return interaction.reply({ content: '❌ 通知チャンネルと監視対象ボイスチャンネルの両方を選択してください。', ephemeral: true });
+            }
+            client.settings[interaction.guild.id] = {
+                notification_channel_id: guildSettings.notificationChannelId,
+                voice_channel_ids: guildSettings.voiceChannelIds
+            };
+            saveSettings(client.settings);
+            client.tempSettings.delete(interaction.guild.id);
+            await interaction.reply({ content: '💾 設定を保存しました！', ephemeral: true });
+        }
     }
-    const activity = {
-        type: ActivityType.Watching,
-        name: "サーバーを監視中"
-    };
-    client.user.setPresence({ activities: [activity], status: 'online' });
+    // ------------------------------
 });
 
 client.login(process.env.TOKEN);
