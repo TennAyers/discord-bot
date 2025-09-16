@@ -58,18 +58,17 @@ client.on(Events.InteractionCreate, async interaction => {
 
     if (interaction.isChatInputCommand()) {
         commandName = interaction.commandName;
-        command = client.commands.get(commandName);
     } else if (interaction.isMessageComponent()) {
-        // コンポーネントのcustomIdから、どのコマンドに属するかを特定
-        const sourceCommand = interaction.message.interaction?.commandName;
-        if (sourceCommand) {
-            commandName = sourceCommand;
-            command = client.commands.get(commandName);
-        }
+        // コンポーネントが含まれる元のメッセージを呼び出したコマンド名を取得
+        commandName = interaction.message.interaction?.commandName;
+    }
+
+    if (commandName) {
+        command = client.commands.get(commandName);
     }
 
     if (!command) {
-        console.error(`No command matching interaction (commandName: ${commandName}, customId: ${interaction.customId}) was found.`);
+        console.error(`No command matching interaction (commandName: ${commandName || 'N/A'}, customId: ${interaction.customId || 'N/A'}) was found.`);
         return;
     }
 
@@ -89,7 +88,6 @@ client.on(Events.InteractionCreate, async interaction => {
 client.once(Events.ClientReady, async c => {
     console.log(`Ready! Logged in as ${c.user.tag}`);
     try {
-        // Bot起動時にコマンドをDiscordに登録
         await client.application.commands.set(client.commands.map(cmd => cmd.data));
         console.log(`Successfully reloaded ${client.commands.size} application (/) commands.`);
     } catch (error) {
