@@ -51,6 +51,8 @@ for (const file of eventsFiles) {
 
 //-----------インタラクションを処理する--------------------------
 client.on(Events.InteractionCreate, async interaction => {
+    if (!interaction.isChatInputCommand() && !interaction.isMessageComponent()) return;
+
     let command;
     let commandName;
 
@@ -58,25 +60,23 @@ client.on(Events.InteractionCreate, async interaction => {
         commandName = interaction.commandName;
         command = client.commands.get(commandName);
     } else if (interaction.isMessageComponent()) {
-        if (['ban_map_select', 'draw_map', 'reset_bans'].includes(interaction.customId)) {
-            commandName = 'map';
-        } else if (interaction.customId.startsWith('rank_category_') || interaction.customId === 'tier_select') {
-            commandName = 'rank';
-        } else if (['text-channel-select', 'voice-channel-select', 'save-settings'].includes(interaction.customId)) {
-            commandName = 'settings';
+        // コンポーネントのcustomIdから、どのコマンドに属するかを特定
+        const sourceCommand = interaction.message.interaction?.commandName;
+        if (sourceCommand) {
+            commandName = sourceCommand;
+            command = client.commands.get(commandName);
         }
-        if(commandName) command = client.commands.get(commandName);
     }
 
     if (!command) {
-        console.error(`No command matching interaction was found.`);
+        console.error(`No command matching interaction (commandName: ${commandName}, customId: ${interaction.customId}) was found.`);
         return;
     }
 
     try {
         await command.execute(interaction, client);
     } catch (error) {
-        console.error(`Error executing ${commandName}`, error);
+        console.error(`Error executing ${commandName}:`, error);
         if (interaction.replied || interaction.deferred) {
             await interaction.followUp({ content: 'コマンドの実行中にエラーが発生しました。', ephemeral: true }).catch(err => console.error('FollowUp Error:', err));
         } else {
@@ -89,6 +89,7 @@ client.on(Events.InteractionCreate, async interaction => {
 client.once(Events.ClientReady, async c => {
     console.log(`Ready! Logged in as ${c.user.tag}`);
     try {
+        // Bot起動時にコマンドをDiscordに登録
         await client.application.commands.set(client.commands.map(cmd => cmd.data));
         console.log(`Successfully reloaded ${client.commands.size} application (/) commands.`);
     } catch (error) {
