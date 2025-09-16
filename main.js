@@ -1,4 +1,4 @@
-const { Client, Collection, Events, GatewayIntentBits, ActivityType } = require('discord.js');
+const { Client, Collection, Events, GatewayIntentBits } = require('discord.js');
 const fs = require('node:fs');
 const path = require('node:path');
 require('dotenv').config();
@@ -51,22 +51,30 @@ for (const file of eventsFiles) {
 
 //-----------インタラクションを処理する--------------------------
 client.on(Events.InteractionCreate, async interaction => {
-    // スラッシュコマンド、ボタン、メニュー以外の操作は無視
     if (!interaction.isChatInputCommand() && !interaction.isMessageComponent()) return;
 
     let command;
     let commandName;
 
-    // 操作の種類に応じて、実行すべきコマンド名を取得
     if (interaction.isChatInputCommand()) {
         commandName = interaction.commandName;
-    } else if (interaction.isMessageComponent()) {
-        // コンポーネントが含まれる元のメッセージを呼び出したコマンド名を取得
-        commandName = interaction.message.interaction?.commandName;
-    }
-
-    if (commandName) {
         command = client.commands.get(commandName);
+    } else if (interaction.isMessageComponent()) {
+        // コンポーネントのcustomIdとコマンド名をマッピング
+        const componentCommandMap = {
+            'map': ['ban_map_select', 'draw_map', 'reset_bans'],
+            'rank': ['rank_category_', 'tier_select'],
+            'settings': ['notification_channel_select', 'voice_channel_select', 'log_channel_select', 'save_settings'],
+            'settings_reset': [], // settings_resetにはコンポーネントがないが念のため
+            'settings_view': [],  // settings_viewにはコンポーネントがないが念のため
+        };
+
+        // 元のメッセージからコマンド名を取得する方がより確実
+        commandName = interaction.message.interaction?.commandName;
+
+        if (commandName) {
+            command = client.commands.get(commandName);
+        }
     }
 
     if (!command) {
@@ -77,32 +85,13 @@ client.on(Events.InteractionCreate, async interaction => {
     try {
         await command.execute(interaction, client);
     } catch (error) {
-        // エラーが発生した時点ですでに応答済みかチェック
+        console.error(`Error executing ${commandName}:`, error);
         if (interaction.replied || interaction.deferred) {
-            // 既に応答済みなら、追従メッセージでエラーを通知
             await interaction.followUp({ content: 'コマンドの実行中にエラーが発生しました。', ephemeral: true }).catch(err => console.error('FollowUp Error:', err));
         } else {
-            // まだ応答していなければ、最初の返信としてエラーを通知
             await interaction.reply({ content: 'コマンドの実行中にエラーが発生しました。', ephemeral: true }).catch(err => console.error('Reply Error:', err));
         }
-        console.error(`Error executing ${commandName}:`, error);
     }
-});
-
-
-client.once(Events.ClientReady, async c => {
-    console.log(`Ready! Logged in as ${c.user.tag}`);
-    try {
-        await client.application.commands.set(client.commands.map(cmd => cmd.data));
-        console.log(`Successfully reloaded ${client.commands.size} application (/) commands.`);
-    } catch (error) {
-        console.error('Failed to reload application (/) commands:', error);
-    }
-    const activity = {
-        type: ActivityType.Watching,
-        name: "サーバーを監視中"
-    };
-    client.user.setPresence({ activities: [activity], status: 'online' });
 });
 
 client.login(process.env.TOKEN);

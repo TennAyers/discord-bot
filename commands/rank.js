@@ -1,4 +1,4 @@
-const { SlashCommandBuilder, EmbedBuilder, PermissionFlagsBits, InteractionType, MessageFlags } = require('discord.js');
+const { SlashCommandBuilder, EmbedBuilder, PermissionFlagsBits, MessageFlags } = require('discord.js');
 const { RankRoleView, TierSelectView } = require('../components/rankRoleView');
 const { RANK_CATEGORIES, RANK_ROLES } = require('../utils/constants');
 
@@ -23,6 +23,8 @@ module.exports = {
         if (interaction.isMessageComponent()) {
             const member = interaction.member;
             const guild = interaction.guild;
+
+            // ランクカテゴリボタンが押された場合
             if (interaction.customId.startsWith('rank_category_')) {
                 const rankCategory = interaction.customId.substring('rank_category_'.length);
 
@@ -38,10 +40,12 @@ module.exports = {
                     flags: MessageFlags.Ephemeral
                 });
 
+            // ティア選択メニューが操作された場合
             } else if (interaction.customId === 'tier_select') {
                 await interaction.deferReply({ ephemeral: true });
                 const selectedRoleName = interaction.values[0];
                 const rolesToRemove = member.roles.cache.filter(role => RANK_ROLES.hasOwnProperty(role.name));
+                
                 if (rolesToRemove.size > 0) {
                     try {
                         await member.roles.remove(rolesToRemove, '新しいランクに変更するため');
@@ -50,6 +54,7 @@ module.exports = {
                         return interaction.followUp({ content: "❌ BOTにあなたのロールを変更する権限がありません。" });
                     }
                 }
+
                 let roleToAdd = guild.roles.cache.find(role => role.name === selectedRoleName);
                 if (!roleToAdd) {
                     try {
@@ -59,9 +64,11 @@ module.exports = {
                         return interaction.followUp({ content: "❌ BOTにロールを作成する権限がありません。" });
                     }
                 }
+
                 try {
                     await member.roles.add(roleToAdd, 'ランク設定コマンドによる付与');
-                    await interaction.followUp({ content: `✅ あなたのランクを「${selectedRoleName}」に設定しました！` });
+                    // 元のメニューを削除し、完了メッセージを表示
+                    await interaction.editReply({ content: `✅ あなたのランクを「${selectedRoleName}」に設定しました！`, components: [] });
                 } catch (e) {
                     console.error("ロールの付与に失敗:", e);
                     await interaction.followUp({ content: "❌ BOTにあなたへロールを付与する権限がありません。" });
