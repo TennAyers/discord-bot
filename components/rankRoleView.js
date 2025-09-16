@@ -2,46 +2,43 @@ const { ActionRowBuilder, ButtonBuilder, ButtonStyle, StringSelectMenuBuilder } 
 const { RANK_CATEGORIES } = require('../utils/constants');
 
 class RankRoleView {
-    createComponents() {
-        const rows = [new ActionRowBuilder(), new ActionRowBuilder(), new ActionRowBuilder()];
-        const categories = Object.keys(RANK_CATEGORIES);
+    constructor() {
+        this.components = [];
+        this.updateComponents();
+    }
 
-        for (let i = 0; i < categories.length; i++) {
-            const categoryName = categories[i];
-            const button = new ButtonBuilder()
-                // IDを "rank:rank_category_..." に変更
-                .setCustomId(`rank:rank_category_${categoryName}`)
-                .setLabel(categoryName)
-                .setStyle(ButtonStyle.Secondary);
-            rows[Math.floor(i / 5)].addComponents(button);
+    updateComponents() {
+        this.components = [];
+        const categories = Object.keys(RANK_CATEGORIES);
+        // 5個ずつボタンを横に並べる
+        const maxButtonsPerRow = 5;
+        
+        for (let i = 0; i < categories.length; i += maxButtonsPerRow) {
+            const row = new ActionRowBuilder();
+            const buttons = categories.slice(i, i + maxButtonsPerRow).map(categoryName => 
+                new ButtonBuilder()
+                    .setCustomId(`rank_category_${categoryName}`)
+                    .setLabel(categoryName)
+                    .setStyle(ButtonStyle.Secondary)
+            );
+            row.addComponents(buttons);
+            this.components.push(row);
         }
-        return rows.filter(r => r.components.length > 0);
     }
 }
 
-class TierSelectView {
+class TierSelectView extends ActionRowBuilder {
     constructor(rankCategory) {
-        // この部分でエラーが発生しているため、デバッグ情報を追加
-        if (!Array.isArray(RANK_CATEGORIES[rankCategory])) {
-            console.error(`[Error] RANK_CATEGORIESにキー "${rankCategory}" が見つからないか、値が配列ではありません。`);
-            // エラーが発生してもBotが落ちないように空の配列を一時的に使用
-            this.components = [];
-            return;
-        }
-
+        super();
         const options = RANK_CATEGORIES[rankCategory].map(tier => ({
             label: tier,
             value: tier
         }));
-        this.components = [
-            new ActionRowBuilder().addComponents(
-                new StringSelectMenuBuilder()
-                    // IDを "rank:tier_select" に変更
-                    .setCustomId('rank:tier_select')
-                    .setPlaceholder(`${rankCategory}のティアを選択...`)
-                    .addOptions(options)
-            )
-        ];
+        const selectMenu = new StringSelectMenuBuilder()
+            .setCustomId('tier_select')
+            .setPlaceholder(`${rankCategory}のティアを選択...`)
+            .addOptions(options);
+        this.addComponents(selectMenu);
     }
 }
 

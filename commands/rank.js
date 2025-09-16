@@ -1,4 +1,3 @@
-// ↓ MessageFlags を discord.js からインポートする
 const { SlashCommandBuilder, EmbedBuilder, PermissionFlagsBits, InteractionType, MessageFlags } = require('discord.js');
 const { RankRoleView, TierSelectView } = require('../components/rankRoleView');
 const { RANK_CATEGORIES, RANK_ROLES } = require('../utils/constants');
@@ -10,7 +9,7 @@ module.exports = {
         .setDefaultMemberPermissions(PermissionFlagsBits.ManageRoles),
     async execute(interaction, client) {
         // スラッシュコマンドで呼び出された場合
-        if (interaction.isChatInputCommand()) {
+        if (interaction.type === InteractionType.ApplicationCommand) {
             const embed = new EmbedBuilder()
                 .setTitle("💎 ランク設定")
                 .setDescription("下のボタンから自分のランクを選択してください。")
@@ -26,7 +25,6 @@ module.exports = {
             const guild = interaction.guild;
             if (interaction.customId.startsWith('rank_category_')) {
                 const rankCategory = interaction.customId.split('_').pop();
-                // RANK_CATEGORIESにキーが存在するかチェック
                 if (!RANK_CATEGORIES[rankCategory]) {
                     console.error(`[エラー] RANK_CATEGORIESにキー "${rankCategory}" が見つかりません。`);
                     return interaction.reply({ content: "内部エラーが発生しました。キーが見つかりません。", flags: MessageFlags.Ephemeral });
@@ -36,7 +34,7 @@ module.exports = {
                 await interaction.reply({ 
                     content: "下のプルダウンから詳細なランクを選択してください。", 
                     components: [view], 
-                    flags: MessageFlags.Ephemeral // ephemeral: true から変更
+                    flags: MessageFlags.Ephemeral
                 });
 
             } else if (interaction.customId === 'tier_select') {
