@@ -1,4 +1,4 @@
-const { Client, Collection, Events, GatewayIntentBits } = require('discord.js');
+const { Client, Collection, Events, GatewayIntentBits, ActivityType } = require('discord.js');
 const fs = require('node:fs');
 const path = require('node:path');
 require('dotenv').config();
@@ -20,33 +20,84 @@ client.lobbies = new Collection();
 client.settings = loadSettings(); // 設定を読み込んでclientに格納
 
 //-----------コマンドを読み込む--------------------------
-const commandsPath = path.join(__dirname, 'commands');
-const commandFiles = fs.readdirSync(commandsPath).filter(file => file.endsWith('.js'));
+const slashcommandsPath = path.join(__dirname, 'commands');
+const slashcommandFiles = fs.readdirSync(slashcommandsPath).filter(file => file.endsWith('.js'));
 
-for (const file of commandFiles) {
-    const filePath = path.join(commandsPath, file);
-    const command = require(filePath);
+for (const file of slashcommandFiles) {
+    const slashfilePath = path.join(slashcommandsPath, file);
+    const command = require(slashfilePath);
     if ('data' in command && 'execute' in command) {
         client.commands.set(command.data.name, command);
         console.log(`-> [Loaded Command] ${command.data.name}`);
     } else {
-        console.log(`[WARNING] The command at ${filePath} is missing a required "data" or "execute" property.`);
+        console.log(`[WARNING] The command at ${slashfilePath} is missing a required "data" or "execute" property.`);
     }
 }
 
+//-----------イベントを読み込む--------------------------
 const eventsPath = path.join(__dirname, 'events');
 const eventsFiles = fs.readdirSync(eventsPath).filter(file => file.endsWith('.js'));
 
 for (const file of eventsFiles) {
-    const filePath = path.join(eventsPath, file);
-    const event = require(filePath);
+    const eventfilePath = path.join(eventsPath, file);
+    const event = require(eventfilePath);
     if (event.once) {
         client.once(event.name, (...args) => event.execute(...args, client));
     } else {
         client.on(event.name, (...args) => event.execute(...args, client));
     }
+    console.log(`-> [Loaded Event] ${event.name}`);
 }
 
+//-----------インタラクションを処理する--------------------------
+// ▼▼▼ ここから修正 ▼▼▼
+client.on(Events.InteractionCreate, async interaction => {
+    // スラッシュコマンドか、メッセージコンポーネント（ボタン・プルダウン）でなければ何もしない
+    if (!interaction.isChatInputCommand() && !interaction.isMessageComponent()) return;
+
+    // コンポーネント操作の場合、元のメッセージを送信したコマンド名を取得
+    const commandName = interaction.isChatInputCommand() ? interaction.commandName : interaction.message.interaction?.commandName;
+
+    const command = client.commands.get(commandName);
+
+    if (!command) {
+        console.error(`No command matching ${commandName} was found.`);
+        // 古いボタンなどでコマンドが見つからない場合のエラーメッセージ
+        if(interaction.isMessageComponent()){
+            await interaction.update({content: "この操作はもう使えません。", components: []}).catch(console.error);
+        }
+        return;
+    }
+
+    try {
+        // 該当するコマンドのexecuteを実行
+        await command.execute(interaction, client);
+    } catch (error) {
+        console.error(`Error executing ${commandName}`);
+        console.error(error);
+        if (interaction.replied || interaction.deferred) {
+            await interaction.followUp({ content: 'コマンドの実行中にエラーが発生しました。', ephemeral: true });
+        } else {
+            await interaction.reply({ content: 'コマンドの実行中にエラーが発生しました。', ephemeral: true });
+        }
+    }
+});
+// ▲▲▲ ここまで修正 ▲▲▲
+
+
+client.once(Events.ClientReady, async c => {
+    console.log(`Ready! Logged in as ${c.user.tag}`);
+    try {
+        await client.application.commands.set(client.commands.map(cmd => cmd.data));
+        console.log(`Successfully reloaded ${client.commands.size} application (/) commands.`);
+    } catch (error) {
+        console.error('Failed to reload application (/) commands:', error);
+    }
+    const activity = {
+        type: ActivityType.Watching,
+        name: "サーバーを監視中"
+    };
+    client.user.setPresence({ activities: [activity], status: 'online' });
+});
 
 client.login(process.env.TOKEN);
-

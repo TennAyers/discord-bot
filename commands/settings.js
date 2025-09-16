@@ -1,63 +1,73 @@
-const { SlashCommandBuilder, PermissionFlagsBits } = require('discord.js');
+const { SlashCommandBuilder, PermissionFlagsBits, InteractionType } = require('discord.js');
 const { SettingsView } = require('../components/settingsView');
 const { saveSettings } = require('../settings');
+
+// ユーザーごとの設定内容を一時的に保存する場所
+const userSelections = new Map();
 
 module.exports = {
     data: new SlashCommandBuilder()
         .setName('settings')
         .setDescription('通話開始通知の設定を行います。')
         .setDefaultMemberPermissions(PermissionFlagsBits.Administrator),
-        
-    async execute(interaction) {
-        const client = interaction.client;
-        const guild = interaction.guild;
-        const guildId = guild.id;
 
-        const currentSettings = client.settings[guildId] || {};
-        const settingsView = new SettingsView(guild, currentSettings);
+    // ▼▼▼ 全体を修正 ▼▼▼
+    async execute(interaction, client) {
+        // スラッシュコマンドが実行された時
+        if (interaction.type === InteractionType.ApplicationCommand) {
+            // 現在の設定を読み込んで、一時保存領域にセット
+            const currentSettings = client.settings[interaction.guild.id] || {};
+            userSelections.set(interaction.user.id, {
+                notificationChannelId: currentSettings.notificationChannelId,
+                voiceChannelIds: currentSettings.voiceChannelIds || [],
+            });
 
-        const message = await interaction.reply({
-            content: "通話開始通知の設定を行います。\n現在の設定が表示されています。",
-            components: await settingsView.createComponents(),
-            ephemeral: true,
-            fetchReply: true
-        });
+            await interaction.reply({
+                content: "通話開始通知の設定を行います。",
+                components: await new SettingsView(interaction.guild).createComponents(),
+                ephemeral: true,
+            });
+            return;
+        }
 
-        const filter = i => i.user.id === interaction.user.id;
-        const collector = message.createMessageComponentCollector({ filter, time: 120000 }); // 2分間待つ
+        // メッセージコンポーネント（ボタンやプルダウン）が操作された時
+        if (!interaction.isMessageComponent()) return;
 
-        let selectedTextChannelId = currentSettings.notification_channel_id || null;
-        let selectedVoiceChannelIds = currentSettings.voice_channel_ids || [];
+        const selection = userSelections.get(interaction.user.id);
+        if (!selection) {
+            await interaction.update({ content: "設定セッションの有効期限が切れました。お手数ですが、もう一度 `/settings` コマンドを実行してください。", components: [] });
+            return;
+        }
 
-        collector.on('collect', async i => {
-            
-            if (i.customId === 'text-channel-select') {
-                selectedTextChannelId = i.values[0];
-                // 選択を反映させるためにUIを更新
-                const updatedView = new SettingsView(guild, { notification_channel_id: selectedTextChannelId, voice_channel_ids: selectedVoiceChannelIds });
-                await i.update({ components: await updatedView.createComponents() });
-
-            } else if (i.customId === 'voice-channel-select') {
-                selectedVoiceChannelIds = i.values;
-                const updatedView = new SettingsView(guild, { notification_channel_id: selectedTextChannelId, voice_channel_ids: selectedVoiceChannelIds });
-                await i.update({ components: await updatedView.createComponents() });
-                
-            } else if (i.customId === 'save-settings') {
-                if (!selectedTextChannelId || selectedVoiceChannelIds.length === 0) {
-                     await i.reply({ content: '⚠️ テキストチャンネルと、監視するボイスチャンネルを最低1つは選択してください。', ephemeral: true});
-                    return;
-                }
-
-                client.settings[guildId] = {
-                    notification_channel_id: selectedTextChannelId,
-                    voice_channel_ids: selectedVoiceChannelIds,
-                };
-
-                saveSettings(client.settings);
-                await i.update({ content: '✅ 設定を保存しました！', components: [] });
-                collector.stop();
+        // プルダウンメニュー（テキストチャンネル選択）
+        if (interaction.customId === 'text-channel-select') {
+            selection.notificationChannelId = interaction.values[0];
+            await interaction.reply({ content: `✅ 通知チャンネルを <#${interaction.values[0]}> に仮選択しました。`, ephemeral: true });
+        }
+        // プルダウンメニュー（ボイスチャンネル選択）
+        else if (interaction.customId === 'voice-channel-select') {
+            selection.voiceChannelIds = interaction.values;
+            await interaction.reply({ content: `✅ 監視ボイスチャンネルを ${interaction.values.length} 件仮選択しました。`, ephemeral: true });
+        }
+        // ボタン（設定を保存）
+        else if (interaction.customId === 'save-settings') {
+            if (!selection.notificationChannelId || selection.voiceChannelIds.length === 0) {
+                await interaction.reply({ content: '❌ 通知用チャンネルと、監視対象のボイスチャンネルを両方選択してください。', ephemeral: true });
+                return;
             }
-        });
+
+            const guildId = interaction.guild.id;
+            if (!client.settings[guildId]) {
+                client.settings[guildId] = {};
+            }
+            client.settings[guildId].notificationChannelId = selection.notificationChannelId;
+            client.settings[guildId].voiceChannelIds = selection.voiceChannelIds;
+
+            saveSettings(client.settings);
+            userSelections.delete(interaction.user.id); // 一時データを削除
+
+            await interaction.update({ content: '✔️ 設定を保存しました！', components: [] });
+        }
 
         collector.on('end', (collected, reason) => {
             if (reason === 'time') {
