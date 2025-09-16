@@ -2,7 +2,6 @@ const { SlashCommandBuilder, PermissionFlagsBits, InteractionType } = require('d
 const { SettingsView } = require('../components/settingsView');
 const { saveSettings } = require('../settings');
 
-// ユーザーごとの設定内容を一時的に保存する場所
 const userSelections = new Map();
 
 module.exports = {
