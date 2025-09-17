@@ -101,8 +101,7 @@ client.on(Events.InteractionCreate, async interaction => {
 async function handleSettingsInteraction(interaction, client) {
     const guildId = interaction.guild.id;
     
-    try {
-        // ... (InteractionCreateイベントリスナー内)
+    try {// ... (InteractionCreateイベントリスナー内)
 
 // settingsコマンドのコンポーネント操作をリッスン
 if (interaction.isStringSelectMenu() || interaction.isButton()) {
@@ -160,6 +159,11 @@ if (interaction.isStringSelectMenu() || interaction.isButton()) {
 }
 
 // ...
+    } catch (error) {
+        console.error('設定処理中にエラー:', error);
+        if (!interaction.replied && !interaction.deferred) {
+            await interaction.reply({ content: '設定処理中にエラーが発生しました。', flags: 64 });
+        }
     }
 }
 
