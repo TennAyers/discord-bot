@@ -1,5 +1,10 @@
-const { SlashCommandBuilder, PermissionFlagsBits, MessageFlags } = require('discord.js');
-const { SettingsView } = require('../components/settingsView');
+const {
+    SlashCommandBuilder,
+    PermissionFlagsBits
+} = require('discord.js');
+const {
+    SettingsView
+} = require('../components/settingsView');
 
 module.exports = {
     data: new SlashCommandBuilder()
@@ -9,9 +14,9 @@ module.exports = {
 
     async execute(interaction, client) {
         await interaction.reply({
-            content: "通話開始通知の設定を行います。\n通知したいチャンネルと、監視したいボイスチャンネルを選択してください。",
+            content: "通話開始通知の設定を行います。",
             components: await new SettingsView(interaction.guild).createComponents(),
-            flags: MessageFlags.Ephemeral
+            ephemeral: true,
         });
     },
 };

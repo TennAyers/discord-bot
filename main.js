@@ -1,8 +1,8 @@
-const { Client, Collection, Events, GatewayIntentBits, MessageFlags } = require('discord.js');
+const { Client, Collection, Events, GatewayIntentBits, ActivityType, InteractionType } = require('discord.js');
 const fs = require('node:fs');
 const path = require('node:path');
-require('dotenv').config();
 const { loadSettings, saveSettings } = require('./settings');
+require('dotenv').config();
 
 const client = new Client({
     intents: [
@@ -15,11 +15,11 @@ const client = new Client({
     ],
 });
 
-// 設定を読み込み、UI操作用の一時保存場所も用意
-client.settings = loadSettings();
-client.tempSettings = new Collection();
 client.commands = new Collection();
 client.lobbies = new Collection();
+
+// 設定を読み込み
+client.settings = loadSettings();
 
 //-----------コマンドを読み込む--------------------------
 const slashcommandsPath = path.join(__dirname, 'commands');
@@ -53,51 +53,76 @@ for (const file of eventsFiles) {
 
 //-----------インタラクションを処理する--------------------------
 client.on(Events.InteractionCreate, async interaction => {
-    // スラッシュコマンド
+    // スラッシュコマンドの場合
     if (interaction.isChatInputCommand()) {
         const command = client.commands.get(interaction.commandName);
-        if (!command) return;
+        if (!command) {
+            console.error(`No command matching ${interaction.commandName} was found.`);
+            return;
+        }
         try {
             await command.execute(interaction, client);
         } catch (error) {
             console.error(error);
-            const replyOptions = { content: 'コマンドの実行中にエラーが発生しました。', flags: MessageFlags.Ephemeral };
             if (interaction.replied || interaction.deferred) {
-                await interaction.followUp(replyOptions);
+                await interaction.followUp({ content: 'コマンドの実行中にエラーが発生しました。', ephemeral: true });
             } else {
-                await interaction.reply(replyOptions);
+                await interaction.reply({ content: 'コマンドの実行中にエラーが発生しました。', ephemeral: true });
             }
         }
     }
-    // セレクトメニュー
-    else if (interaction.isStringSelectMenu()) {
-        await interaction.deferUpdate(); // タイムアウト防止
-        const [customId, guildId] = interaction.customId.split('_');
-        const tempGuildSettings = client.tempSettings.get(interaction.guild.id) || {};
+    // ボタンやセレクトメニューなどのメッセージコンポーネントの場合
+    else if (interaction.isMessageComponent()) {
+        try {
+            // 各コマンドでメッセージコンポーネントを処理
+            if (interaction.customId.startsWith('rank_category_') || interaction.customId === 'tier_select') {
+                const rankCommand = client.commands.get('rank');
+                if (rankCommand) await rankCommand.execute(interaction, client);
+            } else if (interaction.customId === 'ban_map_select' || interaction.customId === 'draw_map' || interaction.customId === 'reset_bans') {
+                const mapCommand = client.commands.get('map');
+                if (mapCommand) await mapCommand.execute(interaction, client);
+            } else if (interaction.customId === 'text-channel-select' || interaction.customId === 'voice-channel-select' || interaction.customId === 'save-settings') {
+                // settings コマンドの処理
+                await handleSettingsInteraction(interaction, client);
+            }
+        } catch (error) {
+            console.error('メッセージコンポーネント処理中にエラー:', error);
+            if (!interaction.replied && !interaction.deferred) {
+                await interaction.reply({ content: 'インタラクションの処理中にエラーが発生しました。', ephemeral: true });
+            }
+        }
+    }
+});
 
-        if (customId === 'text-channel-select') {
-            tempGuildSettings.notificationChannelId = interaction.values[0];
-            client.tempSettings.set(interaction.guild.id, tempGuildSettings);
-            await interaction.followUp({ content: `✅ 通知チャンネルを <#${interaction.values[0]}> に仮設定しました。`, flags: MessageFlags.Ephemeral });
-        } else if (customId === 'voice-channel-select') {
-            tempGuildSettings.voiceChannelIds = interaction.values;
-            client.tempSettings.set(interaction.guild.id, tempGuildSettings);
-            await interaction.followUp({ content: `✅ 監視VCを ${interaction.values.length} 件仮設定しました。`, flags: MessageFlags.Ephemeral });
-        }
+// 設定関連のインタラクション処理
+async function handleSettingsInteraction(interaction, client) {
+    const guildId = interaction.guild.id;
+    
+    if (interaction.customId === 'text-channel-select') {
+        if (!client.settings[guildId]) client.settings[guildId] = {};
+        client.settings[guildId].notification_channel_id = interaction.values[0];
+        await interaction.reply({ content: '通知チャンネルを設定しました。', ephemeral: true });
+    } else if (interaction.customId === 'voice-channel-select') {
+        if (!client.settings[guildId]) client.settings[guildId] = {};
+        client.settings[guildId].voice_channel_ids = interaction.values;
+        await interaction.reply({ content: '監視するボイスチャンネルを設定しました。', ephemeral: true });
+    } else if (interaction.customId === 'save-settings') {
+        saveSettings(client.settings);
+        await interaction.reply({ content: '設定を保存しました！', ephemeral: true });
     }
-    // ボタン
-    else if (interaction.isButton()) {
-        if (interaction.customId === 'save-settings') {
-            const guildSettings = client.tempSettings.get(interaction.guild.id);
-            if (!guildSettings || !guildSettings.notificationChannelId || !guildSettings.voiceChannelIds) {
-                return interaction.reply({ content: '❌ 両方のメニューを選択してください。', flags: MessageFlags.Ephemeral });
-            }
-            client.settings[interaction.guild.id] = guildSettings;
-            saveSettings(client.settings);
-            client.tempSettings.delete(interaction.guild.id);
-            await interaction.reply({ content: '💾 設定を保存しました！', flags: MessageFlags.Ephemeral });
-        }
-    }
+}
+
+client.once(Events.ClientReady, async c => {
+    console.log(`Ready! Logged in as ${c.user.tag}`);
+    console.log("----------参加サーバー----------")
+    console.log(client.guilds.cache.map(guild => `${guild.name} || ${guild.memberCount}人`).join("\n"))
+    console.log("------------------------------")
+    
+    const activity = {
+        type: ActivityType.Watching,
+        name: "サーバーを監視中"
+    };
+    client.user.setPresence({ activities: [activity], status: 'online' });
 });
 
 client.login(process.env.TOKEN);
