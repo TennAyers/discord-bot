@@ -1,69 +1,98 @@
-const { Events, EmbedBuilder } = require('discord.js');
+const {
+    Events,
+    EmbedBuilder
+} = require('discord.js');
+const {
+    loadSettings
+} = require('../settings'); // settings.jsからloadSettingsをインポート
 
 module.exports = {
     name: Events.VoiceStateUpdate,
     async execute(oldState, newState, client) {
-        const member = newState.member;
-        if (member.user.bot) return;
+        // ボットは無視
+        if (newState.member.user.bot) return;
 
-        const guildId = newState.guild.id;
-        const settings = client.settings[guildId];
-        if (!settings) return;
+        const settings = loadSettings();
+        const guildSettings = settings[newState.guild.id];
 
-        // --- 1. 通話開始通知ロジック (従来通り) ---
-        const notifyChannelId = settings.notification_channel_id;
-        const targetVcIds = settings.voice_channel_ids || [];
-        
-        if (notifyChannelId && targetVcIds.length > 0) {
-            const newChannelId = newState.channelId;
+        // サーバーの設定がない場合は何もしない
+        if (!guildSettings) return;
+
+        // --- 1. 既存の通話開始通知機能 ---
+        const targetVoiceChannelIds = guildSettings.voice_channel_ids || [];
+        const notificationChannelId = guildSettings.notification_channel_id;
+
+        if (targetVoiceChannelIds.length > 0 && notificationChannelId) {
             const oldChannelId = oldState.channelId;
+            const newChannelId = newState.channelId;
 
-            if (newChannelId && targetVcIds.includes(newChannelId)) {
-                const nonBotMembers = newState.channel.members.filter(m => !m.user.bot);
-                if (oldChannelId !== newChannelId && nonBotMembers.size === 1) {
-                    const notifyChannel = client.channels.cache.get(notifyChannelId);
-                    if (notifyChannel) {
+            // 指定されたVCに、誰かが初めて入室したとき
+            if (newChannelId && targetVoiceChannelIds.includes(newChannelId) && oldChannelId !== newChannelId) {
+                if (newState.channel.members.size === 1) {
+                    const notificationChannel = client.channels.cache.get(notificationChannelId);
+                    if (notificationChannel) {
                         const embed = new EmbedBuilder()
-                            .setDescription(`**📞 ${member.displayName} が通話を始めました**`)
+                            .setDescription(`**📞 ${newState.member.displayName} が <#${newChannelId}> で通話を始めました**`)
                             .setColor('Green');
-                        await notifyChannel.send({ embeds: [embed] });
+                        await notificationChannel.send({
+                            embeds: [embed]
+                        });
                     }
                 }
             }
         }
 
-        // --- 2. 管理者向け入退室ログロジック (新規追加) ---
-        const logChannelId = settings.log_channel_id;
-        if (!logChannelId) return;
+        // --- 2. 新しい管理用VCログ機能 ---
+        const logChannelId = guildSettings.log_channel_id;
+        if (logChannelId) {
+            const logChannel = client.channels.cache.get(logChannelId);
+            if (!logChannel) return; // ログチャンネルが見つからない
 
-        const logChannel = client.channels.cache.get(logChannelId);
-        if (!logChannel) {
-            console.warn(`Log channel not found for guild ${guildId}. ID: ${logChannelId}`);
-            return;
-        }
+            const member = newState.member;
+            let embed;
 
-        let embed;
-        // 参加
-        if (!oldState.channel && newState.channel) {
-            embed = new EmbedBuilder()
-                .setDescription(`**✅ ${member.displayName}** が \`${newState.channel.name}\` に参加しました。`)
-                .setColor('Blue');
-        }
-        // 退出
-        else if (oldState.channel && !newState.channel) {
-            embed = new EmbedBuilder()
-                .setDescription(`**❌ ${member.displayName}** が \`${oldState.channel.name}\` から退出しました。`)
-                .setColor('Red');
-        }
-        // 移動
-        else if (oldState.channel && newState.channel && oldState.channel.id !== newState.channel.id) {
-            embed = new EmbedBuilder()
-                .setDescription(`**🔄 ${member.displayName}** が \`${oldState.channel.name}\` から \`${newState.channel.name}\` に移動しました。`)
-                .setColor('Grey');
-        }
-        
-        if (embed) {
-            await logChannel.send({ embeds: [embed.setTimestamp()] });
+            // VCに入室した
+            if (!oldState.channelId && newState.channelId) {
+                embed = new EmbedBuilder()
+                    .setColor('Blue')
+                    .setAuthor({
+                        name: `${member.displayName} がVCに参加しました`,
+                        iconURL: member.user.displayAvatarURL()
+                    })
+                    .setDescription(`**チャンネル:** <#${newState.channelId}>`)
+                    .setTimestamp();
+                await logChannel.send({
+                    embeds: [embed]
+                });
+            }
+            // VCから退室した
+            else if (oldState.channelId && !newState.channelId) {
+                embed = new EmbedBuilder()
+                    .setColor('Red')
+                    .setAuthor({
+                        name: `${member.displayName} がVCから退出しました`,
+                        iconURL: member.user.displayAvatarURL()
+                    })
+                    .setDescription(`**チャンネル:** <#${oldState.channelId}>`)
+                    .setTimestamp();
+                await logChannel.send({
+                    embeds: [embed]
+                });
+            }
+            // VC間を移動した
+            else if (oldState.channelId && newState.channelId && oldState.channelId !== newState.channelId) {
+                embed = new EmbedBuilder()
+                    .setColor('Grey')
+                    .setAuthor({
+                        name: `${member.displayName} がVCを移動しました`,
+                        iconURL: member.user.displayAvatarURL()
+                    })
+                    .setDescription(`**移動元:** <#${oldState.channelId}>\n**移動先:** <#${newState.channelId}>`)
+                    .setTimestamp();
+                await logChannel.send({
+                    embeds: [embed]
+                });
+            }
         }
     },
 };

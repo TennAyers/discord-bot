@@ -102,23 +102,64 @@ async function handleSettingsInteraction(interaction, client) {
     const guildId = interaction.guild.id;
     
     try {
-        if (interaction.customId === 'text-channel-select') {
-            if (!client.settings[guildId]) client.settings[guildId] = {};
-            client.settings[guildId].notification_channel_id = interaction.values[0];
-            await interaction.reply({ content: '通知チャンネルを設定しました。', flags: 64 });
-        } else if (interaction.customId === 'voice-channel-select') {
-            if (!client.settings[guildId]) client.settings[guildId] = {};
-            client.settings[guildId].voice_channel_ids = interaction.values;
-            await interaction.reply({ content: '監視するボイスチャンネルを設定しました。', flags: 64 });
-        } else if (interaction.customId === 'save-settings') {
-            saveSettings(client.settings);
-            await interaction.reply({ content: '設定を保存しました！', flags: 64 });
+        // ... (InteractionCreateイベントリスナー内)
+
+// settingsコマンドのコンポーネント操作をリッスン
+if (interaction.isStringSelectMenu() || interaction.isButton()) {
+    if (interaction.customId.endsWith('_select') || interaction.customId === 'save_settings') {
+
+        // ギルドごとの一時的な設定を保持するオブジェクト
+        if (!client.tempSettings) client.tempSettings = new Map();
+        if (!client.tempSettings.has(interaction.guild.id)) {
+            client.tempSettings.set(interaction.guild.id, {});
         }
-    } catch (error) {
-        console.error('設定処理中にエラー:', error);
-        if (!interaction.replied && !interaction.deferred) {
-            await interaction.reply({ content: '設定処理中にエラーが発生しました。', flags: 64 });
+        const tempGuildSettings = client.tempSettings.get(interaction.guild.id);
+
+        // 各メニューの選択を一時保存
+        if (interaction.customId === 'notification_channel_select') {
+            tempGuildSettings.notification_channel_id = interaction.values[0];
+            await interaction.reply({
+                content: `✅ 通話開始通知チャンネルを <#${interaction.values[0]}> に仮設定しました。`,
+                ephemeral: true
+            });
+        } else if (interaction.customId === 'voice_channel_select') {
+            tempGuildSettings.voice_channel_ids = interaction.values;
+            await interaction.reply({
+                content: `✅ 監視対象VCを ${interaction.values.length}件 仮設定しました。`,
+                ephemeral: true
+            });
+        } else if (interaction.customId === 'log_channel_select') {
+            tempGuildSettings.log_channel_id = interaction.values[0];
+            await interaction.reply({
+                content: `✅ 管理用VCログチャンネルを <#${interaction.values[0]}> に仮設定しました。`,
+                ephemeral: true
+            });
         }
+        // 保存ボタンが押されたらファイルに書き込む
+        else if (interaction.customId === 'save_settings') {
+            const {
+                saveSettings,
+                loadSettings
+            } = require('./settings');
+            const allSettings = loadSettings();
+            allSettings[interaction.guild.id] = {
+                ...allSettings[interaction.guild.id],
+                ...tempGuildSettings
+            };
+            saveSettings(allSettings);
+
+            // 一時設定をクリア
+            client.tempSettings.delete(interaction.guild.id);
+
+            await interaction.reply({
+                content: '💾 設定を保存しました！',
+                ephemeral: true
+            });
+        }
+    }
+}
+
+// ...
     }
 }
 
