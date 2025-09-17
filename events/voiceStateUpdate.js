@@ -1,97 +1,181 @@
 const {
     Events,
-    EmbedBuilder
+    EmbedBuilder,
+    Colors
 } = require('discord.js');
-const {
-    loadSettings
-} = require('../settings'); // settings.jsからloadSettingsをインポート
+
+function formatTime() {
+    return new Date().toLocaleString('ja-JP', {
+        timeZone: 'Asia/Tokyo',
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit'
+    });
+}
+
+function getActionDescription(oldState, newState) {
+    const oldChannelId = oldState.channelId;
+    const newChannelId = newState.channelId;
+    
+    if (!oldChannelId && newChannelId) {
+        return {
+            action: 'join',
+            description: `<#${newChannelId}> に参加`,
+            color: Colors.Green,
+            emoji: '🟢'
+        };
+    } else if (oldChannelId && !newChannelId) {
+        return {
+            action: 'leave',
+            description: `<#${oldChannelId}> から退出`,
+            color: Colors.Red,
+            emoji: '🔴'
+        };
+    } else if (oldChannelId && newChannelId && oldChannelId !== newChannelId) {
+        return {
+            action: 'move',
+            description: `<#${oldChannelId}> → <#${newChannelId}> に移動`,
+            color: Colors.Blue,
+            emoji: '🔄'
+        };
+    }
+    
+    // ミュート/ミュート解除などの状態変更
+    const changes = [];
+    if (oldState.mute !== newState.mute) {
+        changes.push(newState.mute ? 'ミュート' : 'ミュート解除');
+    }
+    if (oldState.deaf !== newState.deaf) {
+        changes.push(newState.deaf ? 'スピーカーミュート' : 'スピーカーミュート解除');
+    }
+    if (oldState.selfMute !== newState.selfMute) {
+        changes.push(newState.selfMute ? 'セルフミュート' : 'セルフミュート解除');
+    }
+    if (oldState.selfDeaf !== newState.selfDeaf) {
+        changes.push(newState.selfDeaf ? 'セルフスピーカーミュート' : 'セルフスピーカーミュート解除');
+    }
+    if (oldState.streaming !== newState.streaming) {
+        changes.push(newState.streaming ? '配信開始' : '配信終了');
+    }
+    if (oldState.selfVideo !== newState.selfVideo) {
+        changes.push(newState.selfVideo ? 'カメラオン' : 'カメラオフ');
+    }
+    
+    if (changes.length > 0) {
+        return {
+            action: 'status',
+            description: `<#${newChannelId}> で ${changes.join(', ')}`,
+            color: Colors.Yellow,
+            emoji: '🟡'
+        };
+    }
+    
+    return null;
+}
 
 module.exports = {
     name: Events.VoiceStateUpdate,
     async execute(oldState, newState, client) {
-        // ボットは無視
-        if (newState.member.user.bot) return;
+        const member = newState.member;
+        if (member.user.bot) return;
 
-        const settings = loadSettings();
-        const guildSettings = settings[newState.guild.id];
+        const guildId = newState.guild.id;
+        const serverSettings = client.settings[guildId];
+        if (!serverSettings) return;
 
-        // サーバーの設定がない場合は何もしない
-        if (!guildSettings) return;
+        const targetVoiceChannelIds = serverSettings.voice_channel_ids || [];
+        const notificationChannelId = serverSettings.notification_channel_id;
+        const logChannelId = serverSettings.log_channel_id;
 
-        // --- 1. 既存の通話開始通知機能 ---
-        const targetVoiceChannelIds = guildSettings.voice_channel_ids || [];
-        const notificationChannelId = guildSettings.notification_channel_id;
+        const oldChannelId = oldState.channelId;
+        const newChannelId = newState.channelId;
+        
+        // 監視対象チャンネルに関連するアクションかチェック
+        const isTargetAction = targetVoiceChannelIds.includes(oldChannelId) || 
+                              targetVoiceChannelIds.includes(newChannelId);
 
-        if (targetVoiceChannelIds.length > 0 && notificationChannelId) {
-            const oldChannelId = oldState.channelId;
-            const newChannelId = newState.channelId;
+        if (!isTargetAction) return;
 
-            // 指定されたVCに、誰かが初めて入室したとき
-            if (newChannelId && targetVoiceChannelIds.includes(newChannelId) && oldChannelId !== newChannelId) {
-                if (newState.channel.members.size === 1) {
-                    const notificationChannel = client.channels.cache.get(notificationChannelId);
-                    if (notificationChannel) {
-                        const embed = new EmbedBuilder()
-                            .setDescription(`**📞 ${newState.member.displayName} が <#${newChannelId}> で通話を始めました**`)
-                            .setColor('Green');
-                        await notificationChannel.send({
-                            embeds: [embed]
-                        });
-                    }
+        const actionInfo = getActionDescription(oldState, newState);
+        if (!actionInfo) return;
+
+        // 通知機能（通話開始のみ）
+        if (actionInfo.action === 'join' && notificationChannelId && newState.channel.members.size === 1) {
+            const notificationChannel = client.channels.cache.get(notificationChannelId);
+            if (notificationChannel) {
+                const embed = new EmbedBuilder()
+                    .setDescription(`**📞 ${member.displayName} が通話を始めました**`)
+                    .setColor(Colors.Green)
+                    .addFields([
+                        {
+                            name: 'チャンネル',
+                            value: `<#${newChannelId}>`,
+                            inline: true
+                        }
+                    ])
+                    .setTimestamp();
+
+                try {
+                    await notificationChannel.send({ embeds: [embed] });
+                } catch (error) {
+                    console.warn(`通知送信エラー (チャンネル: ${notificationChannelId}):`, error.message);
                 }
             }
         }
 
-        // --- 2. 新しい管理用VCログ機能 ---
-        const logChannelId = guildSettings.log_channel_id;
+        // ログ機能（全てのアクション）
         if (logChannelId) {
             const logChannel = client.channels.cache.get(logChannelId);
-            if (!logChannel) return; // ログチャンネルが見つからない
+            if (logChannel) {
+                const logEmbed = new EmbedBuilder()
+                    .setAuthor({
+                        name: member.displayName,
+                        iconURL: member.user.displayAvatarURL({ dynamic: true })
+                    })
+                    .setDescription(`${actionInfo.emoji} ${actionInfo.description}`)
+                    .setColor(actionInfo.color)
+                    .addFields([
+                        {
+                            name: 'ユーザー',
+                            value: `${member} (${member.user.tag})`,
+                            inline: true
+                        },
+                        {
+                            name: 'アクション',
+                            value: actionInfo.action,
+                            inline: true
+                        },
+                        {
+                            name: '時刻',
+                            value: formatTime(),
+                            inline: true
+                        }
+                    ])
+                    .setFooter({ 
+                        text: `User ID: ${member.id}`,
+                        iconURL: newState.guild.iconURL({ dynamic: true })
+                    })
+                    .setTimestamp();
 
-            const member = newState.member;
-            let embed;
+                // 追加情報
+                if (actionInfo.action === 'join' && newState.channel) {
+                    logEmbed.addFields([
+                        {
+                            name: '参加者数',
+                            value: `${newState.channel.members.size}人`,
+                            inline: true
+                        }
+                    ]);
+                }
 
-            // VCに入室した
-            if (!oldState.channelId && newState.channelId) {
-                embed = new EmbedBuilder()
-                    .setColor('Blue')
-                    .setAuthor({
-                        name: `${member.displayName} がVCに参加しました`,
-                        iconURL: member.user.displayAvatarURL()
-                    })
-                    .setDescription(`**チャンネル:** <#${newState.channelId}>`)
-                    .setTimestamp();
-                await logChannel.send({
-                    embeds: [embed]
-                });
-            }
-            // VCから退室した
-            else if (oldState.channelId && !newState.channelId) {
-                embed = new EmbedBuilder()
-                    .setColor('Red')
-                    .setAuthor({
-                        name: `${member.displayName} がVCから退出しました`,
-                        iconURL: member.user.displayAvatarURL()
-                    })
-                    .setDescription(`**チャンネル:** <#${oldState.channelId}>`)
-                    .setTimestamp();
-                await logChannel.send({
-                    embeds: [embed]
-                });
-            }
-            // VC間を移動した
-            else if (oldState.channelId && newState.channelId && oldState.channelId !== newState.channelId) {
-                embed = new EmbedBuilder()
-                    .setColor('Grey')
-                    .setAuthor({
-                        name: `${member.displayName} がVCを移動しました`,
-                        iconURL: member.user.displayAvatarURL()
-                    })
-                    .setDescription(`**移動元:** <#${oldState.channelId}>\n**移動先:** <#${newState.channelId}>`)
-                    .setTimestamp();
-                await logChannel.send({
-                    embeds: [embed]
-                });
+                try {
+                    await logChannel.send({ embeds: [logEmbed] });
+                } catch (error) {
+                    console.warn(`ログ送信エラー (チャンネル: ${logChannelId}):`, error.message);
+                }
             }
         }
     },
