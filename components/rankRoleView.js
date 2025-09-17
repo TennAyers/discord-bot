@@ -1,29 +1,35 @@
 const { ActionRowBuilder, ButtonBuilder, ButtonStyle, StringSelectMenuBuilder } = require('discord.js');
-const { RANK_CATEGORIES } = require('../utils/constants');
+const { RANK_CATEGORIES, RANK_ROLES } = require('../utils/constants');
 
 class RankRoleView {
     constructor() {
-        // componentsプロパティとしてActionRowの配列を持つ
         this.components = [];
         this.updateComponents();
     }
 
     updateComponents() {
         this.components = [];
-        const rows = [new ActionRowBuilder(), new ActionRowBuilder(), new ActionRowBuilder()];
         const categories = Object.keys(RANK_CATEGORIES);
-
+        const rows = [];
+        let currentRow = new ActionRowBuilder();
+        
         for (let i = 0; i < categories.length; i++) {
             const categoryName = categories[i];
             const button = new ButtonBuilder()
                 .setCustomId(`rank_category_${categoryName}`)
                 .setLabel(categoryName)
                 .setStyle(ButtonStyle.Secondary);
-            // 5個ごとに次の行に追加する
-            rows[Math.floor(i / 5)].addComponents(button);
+            
+            currentRow.addComponents(button);
+            
+            // 5つのボタンごとに新しい行を作成
+            if ((i + 1) % 5 === 0 || i === categories.length - 1) {
+                rows.push(currentRow);
+                currentRow = new ActionRowBuilder();
+            }
         }
-        // コンポーネントが1つ以上ある行だけを配列に追加
-        this.components = rows.filter(r => r.components.length > 0);
+        
+        this.components = rows;
     }
 }
 

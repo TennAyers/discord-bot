@@ -16,7 +16,7 @@ module.exports = {
         await interaction.reply({
             content: "通話開始通知の設定を行います。",
             components: await new SettingsView(interaction.guild).createComponents(),
-            ephemeral: true,
+            flags: 64,
         });
     },
 };

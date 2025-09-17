@@ -53,27 +53,18 @@ for (const file of eventsFiles) {
 
 //-----------インタラクションを処理する--------------------------
 client.on(Events.InteractionCreate, async interaction => {
-    // スラッシュコマンドの場合
-    if (interaction.isChatInputCommand()) {
-        const command = client.commands.get(interaction.commandName);
-        if (!command) {
-            console.error(`No command matching ${interaction.commandName} was found.`);
-            return;
-        }
-        try {
-            await command.execute(interaction, client);
-        } catch (error) {
-            console.error(error);
-            if (interaction.replied || interaction.deferred) {
-                await interaction.followUp({ content: 'コマンドの実行中にエラーが発生しました。', ephemeral: true });
-            } else {
-                await interaction.reply({ content: 'コマンドの実行中にエラーが発生しました。', ephemeral: true });
+    try {
+        // スラッシュコマンドの場合
+        if (interaction.isChatInputCommand()) {
+            const command = client.commands.get(interaction.commandName);
+            if (!command) {
+                console.error(`No command matching ${interaction.commandName} was found.`);
+                return;
             }
+            await command.execute(interaction, client);
         }
-    }
-    // ボタンやセレクトメニューなどのメッセージコンポーネントの場合
-    else if (interaction.isMessageComponent()) {
-        try {
+        // ボタンやセレクトメニューなどのメッセージコンポーネントの場合
+        else if (interaction.isMessageComponent()) {
             // 各コマンドでメッセージコンポーネントを処理
             if (interaction.customId.startsWith('rank_category_') || interaction.customId === 'tier_select') {
                 const rankCommand = client.commands.get('rank');
@@ -84,12 +75,24 @@ client.on(Events.InteractionCreate, async interaction => {
             } else if (interaction.customId === 'text-channel-select' || interaction.customId === 'voice-channel-select' || interaction.customId === 'save-settings') {
                 // settings コマンドの処理
                 await handleSettingsInteraction(interaction, client);
+            } else {
+                // 未知のインタラクション
+                console.log(`未知のインタラクション: ${interaction.customId}`);
+                if (!interaction.replied && !interaction.deferred) {
+                    await interaction.reply({ content: '不明なインタラクションです。', flags: 64 });
+                }
             }
-        } catch (error) {
-            console.error('メッセージコンポーネント処理中にエラー:', error);
+        }
+    } catch (error) {
+        console.error('インタラクション処理中にエラー:', error);
+        try {
             if (!interaction.replied && !interaction.deferred) {
-                await interaction.reply({ content: 'インタラクションの処理中にエラーが発生しました。', ephemeral: true });
+                await interaction.reply({ content: 'コマンドの実行中にエラーが発生しました。', flags: 64 });
+            } else if (interaction.deferred) {
+                await interaction.editReply({ content: 'コマンドの実行中にエラーが発生しました。' });
             }
+        } catch (followupError) {
+            console.error('エラー応答の送信に失敗:', followupError);
         }
     }
 });
@@ -98,17 +101,24 @@ client.on(Events.InteractionCreate, async interaction => {
 async function handleSettingsInteraction(interaction, client) {
     const guildId = interaction.guild.id;
     
-    if (interaction.customId === 'text-channel-select') {
-        if (!client.settings[guildId]) client.settings[guildId] = {};
-        client.settings[guildId].notification_channel_id = interaction.values[0];
-        await interaction.reply({ content: '通知チャンネルを設定しました。', ephemeral: true });
-    } else if (interaction.customId === 'voice-channel-select') {
-        if (!client.settings[guildId]) client.settings[guildId] = {};
-        client.settings[guildId].voice_channel_ids = interaction.values;
-        await interaction.reply({ content: '監視するボイスチャンネルを設定しました。', ephemeral: true });
-    } else if (interaction.customId === 'save-settings') {
-        saveSettings(client.settings);
-        await interaction.reply({ content: '設定を保存しました！', ephemeral: true });
+    try {
+        if (interaction.customId === 'text-channel-select') {
+            if (!client.settings[guildId]) client.settings[guildId] = {};
+            client.settings[guildId].notification_channel_id = interaction.values[0];
+            await interaction.reply({ content: '通知チャンネルを設定しました。', flags: 64 });
+        } else if (interaction.customId === 'voice-channel-select') {
+            if (!client.settings[guildId]) client.settings[guildId] = {};
+            client.settings[guildId].voice_channel_ids = interaction.values;
+            await interaction.reply({ content: '監視するボイスチャンネルを設定しました。', flags: 64 });
+        } else if (interaction.customId === 'save-settings') {
+            saveSettings(client.settings);
+            await interaction.reply({ content: '設定を保存しました！', flags: 64 });
+        }
+    } catch (error) {
+        console.error('設定処理中にエラー:', error);
+        if (!interaction.replied && !interaction.deferred) {
+            await interaction.reply({ content: '設定処理中にエラーが発生しました。', flags: 64 });
+        }
     }
 }
 
