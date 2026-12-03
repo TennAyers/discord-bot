@@ -25,10 +25,12 @@ function createRankRoleRows() {
 }
 
 /**
- * 指定カテゴリのティア選択プルダウンを生成する
+ * 指定カテゴリのティア選択プルダウンを生成する（存在しないカテゴリはnullを返す）
  */
 function createTierSelectRow(rankCategory) {
-    const tiers = RANK_CATEGORIES[rankCategory] || [];
+    const tiers = RANK_CATEGORIES[rankCategory];
+    if (!Array.isArray(tiers) || tiers.length === 0) return null;
+
     const options = tiers.map(tier => ({
         label: tier,
         value: tier

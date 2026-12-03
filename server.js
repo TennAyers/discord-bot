@@ -6,6 +6,7 @@ const crypto = require('node:crypto');
 const cookieParser = require('cookie-parser');
 
 const db = require('./db');
+const { isValidMinrepoUrl, parsePositiveInt } = require('./utils/urlValidator');
 const { getDropdownMachines, ALL_MACHINES } = require('./data/machines');
 const { fetchHallArticleList } = require('./services/minrepoScraper');
 const { analyzeHallHekomi, getAnalyzedUnitsForDate } = require('./services/hallAnalyzer');
@@ -13,7 +14,20 @@ const { startBot } = require('./main');
 
 const app = express();
 const PORT = process.env.PORT || 3000;
-const SESSION_SECRET = process.env.SESSION_SECRET || process.env.TOKEN || 'dev-secret-change-me';
+const IS_PROD = process.env.NODE_ENV === 'production';
+
+// 本番環境では SESSION_SECRET を必須化（TOKEN流用・ハードコードを禁止）
+const SESSION_SECRET = process.env.SESSION_SECRET || (IS_PROD ? null : crypto.randomBytes(32).toString('hex'));
+if (!SESSION_SECRET) {
+    console.error('[FATAL] 本番環境では SESSION_SECRET 環境変数を必ず設定してください。');
+    process.exit(1);
+}
+
+const COOKIE_BASE_OPTIONS = {
+    httpOnly: true,
+    sameSite: 'lax',
+    secure: IS_PROD || (process.env.APP_URL || '').startsWith('https://')
+};
 
 app.set('trust proxy', 1);
 app.use(express.json({ limit: '10mb' }));
@@ -22,6 +36,14 @@ app.use(express.static(path.join(__dirname, 'pages')));
 
 // ---------------- HMAC署名付きセッションCookieヘルパー ----------------
 
+function safeEqualString(a, b) {
+    if (typeof a !== 'string' || typeof b !== 'string') return false;
+    const bufA = Buffer.from(a, 'utf-8');
+    const bufB = Buffer.from(b, 'utf-8');
+    if (bufA.length !== bufB.length) return false;
+    return crypto.timingSafeEqual(bufA, bufB);
+}
+
 function signSession(payload) {
     const data = Buffer.from(JSON.stringify(payload)).toString('base64url');
     const sig = crypto.createHmac('sha256', SESSION_SECRET).update(data).digest('base64url');
@@ -29,12 +51,12 @@ function signSession(payload) {
 }
 
 function verifySession(token) {
-    if (!token || !token.includes('.')) return null;
-    const [data, sig] = token.split('.');
+    if (!token || typeof token !== 'string') return null;
+    const parts = token.split('.');
+    if (parts.length !== 2) return null;
+    const [data, sig] = parts;
     const expected = crypto.createHmac('sha256', SESSION_SECRET).update(data).digest('base64url');
-    if (sig.length !== expected.length || !crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(expected))) {
-        return null;
-    }
+    if (!safeEqualString(sig, expected)) return null;
     try {
         const parsed = JSON.parse(Buffer.from(data, 'base64url').toString('utf-8'));
         if (parsed.exp && Date.now() > parsed.exp) return null;
@@ -52,9 +74,7 @@ function setSessionCookie(res, user) {
         exp: Date.now() + 1000 * 60 * 60 * 24 * 14 // 14日間有効
     });
     res.cookie('session', token, {
-        httpOnly: true,
-        sameSite: 'lax',
-        secure: process.env.NODE_ENV === 'production' || (process.env.APP_URL || '').startsWith('https://'),
+        ...COOKIE_BASE_OPTIONS,
         maxAge: 1000 * 60 * 60 * 24 * 14
     });
 }
@@ -75,22 +95,39 @@ function getCallbackUrl(req) {
     return `${req.protocol}://${req.get('host')}/auth/discord/callback`;
 }
 
-// ---------------- 認証ルート（Discord OAuth2） ----------------
+// ---------------- ヘルスチェック ----------------
+
+app.get('/health', (req, res) => {
+    res.json({ ok: true, postgres: db.isPostgresEnabled() });
+});
+
+// ---------------- 認証ルート（Discord OAuth2 + CSRF state保護） ----------------
 
 app.get('/auth/discord', (req, res) => {
     const clientId = process.env.DISCORD_CLIENT_ID;
     if (!clientId) {
         return res.status(500).send('DISCORD_CLIENT_ID が未設定です。Renderの環境変数を確認してください。');
     }
+    const stateToken = crypto.randomBytes(32).toString('hex');
+    res.cookie('oauth_state', stateToken, {
+        ...COOKIE_BASE_OPTIONS,
+        maxAge: 1000 * 60 * 10 // 10分間有効
+    });
     const redirectUri = encodeURIComponent(getCallbackUrl(req));
-    const url = `https://discord.com/api/oauth2/authorize?client_id=${clientId}&redirect_uri=${redirectUri}&response_type=code&scope=identify`;
+    const url = `https://discord.com/api/oauth2/authorize?client_id=${encodeURIComponent(clientId)}&redirect_uri=${redirectUri}&response_type=code&scope=identify&state=${encodeURIComponent(stateToken)}`;
     res.redirect(url);
 });
 
 app.get('/auth/discord/callback', async (req, res) => {
     const code = req.query.code;
-    if (!code) {
-        return res.redirect('/?error=no_code');
+    const returnedState = req.query.state;
+    const savedState = req.cookies?.oauth_state;
+
+    // 使い捨てstate Cookieを必ず破棄
+    res.clearCookie('oauth_state', COOKIE_BASE_OPTIONS);
+
+    if (!code || !returnedState || !savedState || !safeEqualString(String(returnedState), String(savedState))) {
+        return res.redirect('/?error=invalid_state');
     }
 
     const clientId = process.env.DISCORD_CLIENT_ID;
@@ -139,23 +176,28 @@ app.get('/auth/discord/callback', async (req, res) => {
     }
 });
 
-// ローカル開発用ゲストログイン（DISCORD_CLIENT_ID 未設定時のみ有効）
+// ローカル開発用ゲストログイン（本番環境・OAuth設定済み環境では無効）
 app.post('/auth/dev-login', async (req, res) => {
-    if (process.env.DISCORD_CLIENT_ID) {
+    if (IS_PROD || process.env.DISCORD_CLIENT_ID) {
         return res.status(403).json({ error: '本番環境ではDiscordログインを使用してください。' });
     }
-    const username = (req.body?.username || 'ローカルテストユーザー').trim();
-    const user = await db.upsertUser({
-        discord_id: 'dev_local_user',
-        username,
-        avatar: null
-    });
-    setSessionCookie(res, user);
-    res.json({ user });
+    try {
+        const username = String(req.body?.username || 'ローカルテストユーザー').trim().slice(0, 50) || 'ローカルテストユーザー';
+        const user = await db.upsertUser({
+            discord_id: 'dev_local_user',
+            username,
+            avatar: null
+        });
+        setSessionCookie(res, user);
+        res.json({ user });
+    } catch (error) {
+        console.error('[POST /auth/dev-login]', error);
+        res.status(500).json({ error: 'ログイン処理に失敗しました。' });
+    }
 });
 
 app.post('/auth/logout', (req, res) => {
-    res.clearCookie('session');
+    res.clearCookie('session', COOKIE_BASE_OPTIONS);
     res.json({ ok: true });
 });
 
@@ -164,6 +206,7 @@ app.get('/api/me', (req, res) => {
     res.json({
         user: session,
         oauthConfigured: Boolean(process.env.DISCORD_CLIENT_ID && process.env.DISCORD_CLIENT_SECRET),
+        devLoginEnabled: !IS_PROD && !process.env.DISCORD_CLIENT_ID,
         postgresEnabled: db.isPostgresEnabled()
     });
 });
@@ -193,14 +236,15 @@ app.get('/api/halls', requireAuth, async (req, res) => {
 
 app.post('/api/halls', requireAuth, async (req, res) => {
     try {
-        const { hall_name, minrepo_url } = req.body || {};
-        if (!hall_name || !minrepo_url) {
-            return res.status(400).json({ error: '店舗名とみんレポURLは必須です。' });
+        const hallName = String(req.body?.hall_name ?? '').trim();
+        const minrepoUrl = String(req.body?.minrepo_url ?? '').trim();
+        if (!hallName || hallName.length > 80) {
+            return res.status(400).json({ error: '店舗名は1〜80文字で入力してください。' });
         }
-        if (!/^https?:\/\/.*min-repo\.com/i.test(minrepo_url)) {
+        if (!isValidMinrepoUrl(minrepoUrl)) {
             return res.status(400).json({ error: '有効なみんレポ（min-repo.com）のURLを入力してください。' });
         }
-        const hall = await db.addUserHall(req.user.discord_id, hall_name, minrepo_url);
+        const hall = await db.addUserHall(req.user.discord_id, hallName, minrepoUrl);
         res.status(201).json({ hall });
     } catch (error) {
         console.error('[POST /api/halls]', error);
@@ -210,11 +254,19 @@ app.post('/api/halls', requireAuth, async (req, res) => {
 
 app.put('/api/halls/:id', requireAuth, async (req, res) => {
     try {
-        const { hall_name, minrepo_url } = req.body || {};
-        if (!hall_name || !minrepo_url) {
-            return res.status(400).json({ error: '店舗名とみんレポURLは必須です。' });
+        const hallId = parsePositiveInt(req.params.id);
+        if (!hallId) return res.status(400).json({ error: '無効なホールIDです。' });
+
+        const hallName = String(req.body?.hall_name ?? '').trim();
+        const minrepoUrl = String(req.body?.minrepo_url ?? '').trim();
+        if (!hallName || hallName.length > 80) {
+            return res.status(400).json({ error: '店舗名は1〜80文字で入力してください。' });
         }
-        const hall = await db.updateUserHall(req.params.id, req.user.discord_id, hall_name, minrepo_url);
+        if (!isValidMinrepoUrl(minrepoUrl)) {
+            return res.status(400).json({ error: '有効なみんレポ（min-repo.com）のURLを入力してください。' });
+        }
+
+        const hall = await db.updateUserHall(hallId, req.user.discord_id, hallName, minrepoUrl);
         if (!hall) return res.status(404).json({ error: 'ホールが見つかりません。' });
         res.json({ hall });
     } catch (error) {
@@ -225,7 +277,10 @@ app.put('/api/halls/:id', requireAuth, async (req, res) => {
 
 app.delete('/api/halls/:id', requireAuth, async (req, res) => {
     try {
-        const deleted = await db.deleteUserHall(req.params.id, req.user.discord_id);
+        const hallId = parsePositiveInt(req.params.id);
+        if (!hallId) return res.status(400).json({ error: '無効なホールIDです。' });
+
+        const deleted = await db.deleteUserHall(hallId, req.user.discord_id);
         if (!deleted) return res.status(404).json({ error: 'ホールが見つかりません。' });
         res.json({ ok: true });
     } catch (error) {
@@ -238,8 +293,14 @@ app.delete('/api/halls/:id', requireAuth, async (req, res) => {
 
 app.get('/api/halls/:id/articles', requireAuth, async (req, res) => {
     try {
-        const hall = await db.getHallById(req.params.id, req.user.discord_id);
+        const hallId = parsePositiveInt(req.params.id);
+        if (!hallId) return res.status(400).json({ error: '無効なホールIDです。' });
+
+        const hall = await db.getHallById(hallId, req.user.discord_id);
         if (!hall) return res.status(404).json({ error: 'ホールが見つかりません。' });
+        if (!isValidMinrepoUrl(hall.minrepo_url)) {
+            return res.status(400).json({ error: '登録されているURLが無効です。' });
+        }
 
         const cachedDates = await db.getCachedDates(hall.minrepo_url);
         let liveArticles = [];
@@ -254,14 +315,20 @@ app.get('/api/halls/:id/articles', requireAuth, async (req, res) => {
         res.json({ dates, articles: liveArticles.map(a => ({ date: a.date, title: a.title, url: a.url })) });
     } catch (error) {
         console.error('[GET /api/halls/:id/articles]', error);
-        res.status(500).json({ error: `記事一覧の取得に失敗しました: ${error.message}` });
+        res.status(500).json({ error: '記事一覧の取得に失敗しました。しばらく経ってから再試行してください。' });
     }
 });
 
 app.get('/api/halls/:id/analyze', requireAuth, async (req, res) => {
     try {
-        const hall = await db.getHallById(req.params.id, req.user.discord_id);
+        const hallId = parsePositiveInt(req.params.id);
+        if (!hallId) return res.status(400).json({ error: '無効なホールIDです。' });
+
+        const hall = await db.getHallById(hallId, req.user.discord_id);
         if (!hall) return res.status(404).json({ error: 'ホールが見つかりません。' });
+        if (!isValidMinrepoUrl(hall.minrepo_url)) {
+            return res.status(400).json({ error: '登録されているURLが無効です。' });
+        }
 
         const result = await analyzeHallHekomi(hall.minrepo_url, {
             mode: req.query.mode || 'yesterday',
@@ -275,25 +342,31 @@ app.get('/api/halls/:id/analyze', requireAuth, async (req, res) => {
         res.json({ hall, ...result });
     } catch (error) {
         console.error('[GET /api/halls/:id/analyze]', error);
-        res.status(500).json({ error: `解析に失敗しました: ${error.message}` });
+        res.status(500).json({ error: '解析に失敗しました。ホールURLやみんレポの稼働状況を確認してください。' });
     }
 });
 
 app.get('/api/halls/:id/daily', requireAuth, async (req, res) => {
     try {
-        const hall = await db.getHallById(req.params.id, req.user.discord_id);
-        if (!hall) return res.status(404).json({ error: 'ホールが見つかりません。' });
+        const hallId = parsePositiveInt(req.params.id);
+        if (!hallId) return res.status(400).json({ error: '無効なホールIDです。' });
 
-        const targetDate = req.query.date;
-        if (!targetDate) {
-            return res.status(400).json({ error: 'date (YYYY-MM-DD) を指定してください。' });
+        const hall = await db.getHallById(hallId, req.user.discord_id);
+        if (!hall) return res.status(404).json({ error: 'ホールが見つかりません。' });
+        if (!isValidMinrepoUrl(hall.minrepo_url)) {
+            return res.status(400).json({ error: '登録されているURLが無効です。' });
         }
 
-        const data = await getAnalyzedUnitsForDate(hall.minrepo_url, String(targetDate));
+        const targetDate = String(req.query.date || '').trim();
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(targetDate)) {
+            return res.status(400).json({ error: 'date は YYYY-MM-DD 形式で指定してください。' });
+        }
+
+        const data = await getAnalyzedUnitsForDate(hall.minrepo_url, targetDate);
         res.json({ hall, ...data });
     } catch (error) {
         console.error('[GET /api/halls/:id/daily]', error);
-        res.status(500).json({ error: `日別データの取得に失敗しました: ${error.message}` });
+        res.status(500).json({ error: '日別データの取得に失敗しました。' });
     }
 });
 
@@ -301,7 +374,10 @@ app.get('/api/halls/:id/daily', requireAuth, async (req, res) => {
 
 app.get('/api/halls/:id/floormap', requireAuth, async (req, res) => {
     try {
-        const hall = await db.getHallById(req.params.id, req.user.discord_id);
+        const hallId = parsePositiveInt(req.params.id);
+        if (!hallId) return res.status(400).json({ error: '無効なホールIDです。' });
+
+        const hall = await db.getHallById(hallId, req.user.discord_id);
         if (!hall) return res.status(404).json({ error: 'ホールが見つかりません。' });
 
         const floorMap = await db.getFloorMap(hall.id);
@@ -314,15 +390,37 @@ app.get('/api/halls/:id/floormap', requireAuth, async (req, res) => {
 
 app.put('/api/halls/:id/floormap', requireAuth, async (req, res) => {
     try {
-        const hall = await db.getHallById(req.params.id, req.user.discord_id);
+        const hallId = parsePositiveInt(req.params.id);
+        if (!hallId) return res.status(400).json({ error: '無効なホールIDです。' });
+
+        const hall = await db.getHallById(hallId, req.user.discord_id);
         if (!hall) return res.status(404).json({ error: 'ホールが見つかりません。' });
 
         const { image_data, image_width, image_height, slots_json } = req.body || {};
+
+        if (image_data !== null && image_data !== undefined) {
+            if (typeof image_data !== 'string' || !/^data:image\/(png|jpeg|jpg|webp|gif);base64,/i.test(image_data)) {
+                return res.status(400).json({ error: '画像データの形式が不正です。' });
+            }
+        }
+        if (slots_json !== undefined && !Array.isArray(slots_json)) {
+            return res.status(400).json({ error: 'slots_json は配列で指定してください。' });
+        }
+
+        const sanitizedSlots = (slots_json || []).slice(0, 2000).map(s => ({
+            unitNumber: String(s?.unitNumber ?? '').trim().slice(0, 20),
+            x: Math.round(Number(s?.x) || 0),
+            y: Math.round(Number(s?.y) || 0),
+            w: Math.max(10, Math.round(Number(s?.w) || 20)),
+            h: Math.max(10, Math.round(Number(s?.h) || 20)),
+            ...(s?.islandId ? { islandId: String(s.islandId).slice(0, 60) } : {})
+        })).filter(s => s.unitNumber.length > 0);
+
         const saved = await db.saveFloorMap(hall.id, {
-            image_data,
-            image_width,
-            image_height,
-            slots_json: Array.isArray(slots_json) ? slots_json : []
+            image_data: image_data ?? null,
+            image_width: Math.max(0, Math.round(Number(image_width) || 0)),
+            image_height: Math.max(0, Math.round(Number(image_height) || 0)),
+            slots_json: sanitizedSlots
         });
         res.json({ floorMap: saved });
     } catch (error) {
@@ -347,5 +445,6 @@ async function bootstrap() {
 }
 
 bootstrap().catch(err => {
-    console.error('[Bootstrap Error]', err);
+    console.error('[Bootstrap Fatal Error]', err);
+    process.exit(1);
 });

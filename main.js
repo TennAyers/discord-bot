@@ -1,15 +1,12 @@
-const { Client, Collection, Events, GatewayIntentBits, ActivityType, MessageFlags } = require('discord.js');
+const { Client, Collection, Events, GatewayIntentBits, MessageFlags } = require('discord.js');
 const fs = require('node:fs');
 const path = require('node:path');
 require('dotenv').config();
 
+// 実際に使用するインテントのみを要求（不要な特権インテントによるログイン失敗を防止）
 const client = new Client({
     intents: [
         GatewayIntentBits.Guilds,
-        GatewayIntentBits.GuildMessages,
-        GatewayIntentBits.MessageContent,
-        GatewayIntentBits.GuildMembers,
-        GatewayIntentBits.GuildMessageReactions,
         GatewayIntentBits.GuildVoiceStates,
     ],
 });
@@ -87,21 +84,6 @@ client.on(Events.InteractionCreate, async interaction => {
             await interaction.reply(msg).catch(() => {});
         }
     }
-});
-
-client.once(Events.ClientReady, async c => {
-    console.log(`Ready! Logged in as ${c.user.tag}`);
-    try {
-        await client.application.commands.set(client.commands.map(cmd => cmd.data));
-        console.log(`Successfully reloaded ${client.commands.size} application (/) commands.`);
-    } catch (error) {
-        console.error('Failed to reload application (/) commands:', error);
-    }
-    const activity = {
-        type: ActivityType.Watching,
-        name: 'サーバーと出玉を監視中'
-    };
-    client.user.setPresence({ activities: [activity], status: 'online' });
 });
 
 function startBot() {

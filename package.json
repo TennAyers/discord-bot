@@ -1,5 +1,8 @@
 {
   "name": "discord-bot-template",
+  "engines": {
+    "node": ">=18.0.0"
+  },
   "scripts": {
     "start": "node server.js"
   },
@@ -9,6 +12,10 @@
     "discord.js": "^14.18.0",
     "dotenv": "^16.4.7",
     "express": "^4.21.2",
+<<<<<<< HEAD
     "pg": "^8.13.1"
+=======
+    "random": "^3.0.6"
+>>>>>>> 3fa9a2480a5674d3481b3a831d122e0884f7431d
   }
 }
