@@ -99,16 +99,21 @@ function createAddHallModal() {
 function createSearchSetupComponents(halls, mode, selectedHallId) {
     const rows = [];
 
-    // 1行目: マイホール選択
+    // 1行目: マイホール選択（空配列時は空配列を返してガード）
+    if (!Array.isArray(halls) || halls.length === 0) return [];
+    const effectiveHallId = halls.some(h => String(h.id) === String(selectedHallId))
+        ? selectedHallId
+        : halls[0].id;
+
     const hallMenu = new StringSelectMenuBuilder()
         .setCustomId(`minrepo_select_hall_${mode}`)
         .setPlaceholder('解析するマイホールを選択...')
         .addOptions(
             halls.slice(0, 25).map(h => ({
-                label: h.hall_name.slice(0, 100),
-                description: h.minrepo_url.slice(0, 100),
+                label: (h.hall_name || '名称未設定').slice(0, 100),
+                description: (h.minrepo_url || '').slice(0, 100),
                 value: String(h.id),
-                default: String(h.id) === String(selectedHallId)
+                default: String(h.id) === String(effectiveHallId)
             }))
         );
     rows.push(new ActionRowBuilder().addComponents(hallMenu));
@@ -117,19 +122,19 @@ function createSearchSetupComponents(halls, mode, selectedHallId) {
     const { juggler, hanahana } = getDropdownMachines();
     const machineOptions = [
         { label: '【全機種】すべての機種から抽出', value: 'all' },
-        ...juggler.map(m => ({ label: `[ジャグラー] ${m.name}`, value: m.id })),
-        ...hanahana.map(m => ({ label: `[ハナハナ] ${m.name}`, value: m.id }))
+        ...juggler.map(m => ({ label: `[ジャグラー] ${m.name}`.slice(0, 100), value: m.id })),
+        ...hanahana.map(m => ({ label: `[ハナハナ] ${m.name}`.slice(0, 100), value: m.id }))
     ];
 
     const machineMenu = new StringSelectMenuBuilder()
-        .setCustomId(`minrepo_select_machine_${mode}_${selectedHallId || halls[0].id}`)
+        .setCustomId(`minrepo_select_machine_${mode}_${effectiveHallId}`)
         .setPlaceholder('機種を選択（ジャグラー・ハナハナ昇順 / 全機種）...')
         .addOptions(machineOptions.slice(0, 25));
     rows.push(new ActionRowBuilder().addComponents(machineMenu));
 
     // 3行目: スマスロ自由入力・詳細条件モーダルを開くボタン
     const customBtn = new ButtonBuilder()
-        .setCustomId(`minrepo_open_custom_search_${mode}_${selectedHallId || halls[0].id}`)
+        .setCustomId(`minrepo_open_custom_search_${mode}_${effectiveHallId}`)
         .setLabel('⌨️ スマスロ機種名・詳細条件を入力して検索')
         .setStyle(ButtonStyle.Primary);
 
@@ -195,11 +200,11 @@ function createAnalysisResultEmbed(hallName, mode, options, result) {
         : 'データなし';
 
     const embed = new EmbedBuilder()
-        .setTitle(`🎰 ${hallName}｜${modeLabel}`)
+        .setTitle(`🎰 ${hallName}｜${modeLabel}`.slice(0, 256))
         .setColor(mode === 'consecutive' ? 0xe74c3c : 0x3498db)
         .setDescription(
             `📅 対象日: **${dateRange}**\n` +
-            `🎯 機種: **${options.machineLabel || options.machineQuery || '全機種'}** / 差枚上限: **${options.maxDiff}枚以下** / 最低G数: **${options.minGames}G**\n` +
+            `🎯 機種: **${String(options.machineLabel || options.machineQuery || '全機種').slice(0, 80)}** / 差枚上限: **${options.maxDiff}枚以下** / 最低G数: **${options.minGames}G**\n` +
             `該当台数: **${result.totalMatched}台**（上位${Math.min(result.units.length, 8)}台を表示）`
         );
 
@@ -227,7 +232,7 @@ function createAnalysisResultEmbed(hallName, mode, options, result) {
             lines.push(`📉 差枚: **${l.diff > 0 ? '+' : ''}${l.diff}枚**｜G数: **${l.games}G**｜出率: **${l.payoutRate ?? '-'}%**`);
         }
 
-        lines.push(`🎯 BB: ${l.bb} (${bbStr})｜RB: ${l.rb} (${rbStr})｜合算: **${combStr}**`);
+        lines.push(`🎯 BB: ${l.bb ?? '-'} (${bbStr})｜RB: ${l.rb ?? '-'} (${rbStr})｜合算: **${combStr}**`);
 
         // 小役逆算
         if (l.grape && l.grape.prob) {
@@ -257,7 +262,7 @@ function createAnalysisResultEmbed(hallName, mode, options, result) {
         }
 
         embed.addFields({
-            name: `#${u.unitNumber}番台｜${u.canonicalMachineName}`,
+            name: `#${u.unitNumber}番台｜${u.canonicalMachineName}`.slice(0, 256),
             value: lines.join('\n').slice(0, 1024)
         });
     }

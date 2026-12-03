@@ -15,7 +15,6 @@ function normalizeText(str) {
         .replace(/ⅲ/g, '3')
         .replace(/ⅱ/g, '2')
         .replace(/ⅰ/g, '1')
-        .replace(/v$/g, '5')
         .replace(/iii/g, '3')
         .replace(/ii/g, '2');
 }
@@ -75,7 +74,8 @@ const JUGGLER_MACHINES = [
         id: 'juggler_girls_ss',
         name: 'ジャグラーガールズSS',
         series: 'juggler',
-        aliases: ['ガールズ', 'ガールズss', 'ジャグラーガールズ', 'sジャグラーガールズss'],
+        aliases: ['ガールズss', 'ジャグラーガールズ', 'sジャグラーガールズss'],
+        exactAliases: ['ガールズ'],
         settingLevels: ['1', '2', '3', '4', '5', '6'],
         payouts: { bb: 240, rb: 96, mainSmall: 8, cherry: 2, replayProb: 7.298, cherryProb: 35.6 },
         specs: {
@@ -208,7 +208,7 @@ const HANAHANA_MACHINES = [
         id: 'new_king_hanahana_v',
         name: 'ニューキングハナハナV',
         series: 'hanahana',
-        aliases: ['ニューキン', 'ニューキングハナハナ', 'ニューキングハナハナv30', 'スマート沖スロニューキングハナハナv', 'ニューキンv'],
+        aliases: ['ニューキン', 'ニューキングハナハナ', 'ニューキングハナハナv', 'ニューキングハナハナv30', 'スマート沖スロニューキングハナハナv', 'ニューキンv'],
         // BT搭載5段階設定（1, 2, 3, 4, V）
         settingLevels: ['1', '2', '3', '4', 'V'],
         payouts: { bb: 312, rb: 130, mainSmall: 8, watermelon: 10, cherry: 2, replayProb: 7.298, cherryProb: 48.0, watermelonProb: 160.0 },
@@ -244,7 +244,8 @@ const OTHER_MACHINES = [
         id: 'l_hokuto',
         name: 'スマスロ北斗の拳',
         series: 'smart',
-        aliases: ['北斗', '北斗の拳', 'l北斗', 'l北斗の拳', 'スマスロ北斗'],
+        aliases: ['北斗の拳', 'l北斗の拳', 'スマスロ北斗', 'lスマスロ北斗の拳'],
+        exactAliases: ['北斗', 'l北斗'],
         settingLevels: ['1', '2', '4', '5', '6'], // 北斗は設定3がない5段階（1,2,4,5,6）
         specs: {
             '1': { combined: 383.4, rate: 98.0 },
@@ -301,7 +302,8 @@ const OTHER_MACHINES = [
         id: 'l_god_eater',
         name: 'スマスロ ゴッドイーター リザレクション',
         series: 'smart',
-        aliases: ['ゴッドイーター', 'ge', 'lゴッドイーター', 'ゴッドイーターリザレクション'],
+        aliases: ['ゴッドイーター', 'lゴッドイーター', 'ゴッドイーターリザレクション'],
+        exactAliases: ['ge'],
         settingLevels: ['1', '2', '3', '4', '5', '6'],
         specs: {
             '1': { combined: 351.9, rate: 97.9 },
@@ -346,7 +348,8 @@ const OTHER_MACHINES = [
         id: 'l_mh_rise',
         name: 'スマスロ モンスターハンターライズ',
         series: 'smart',
-        aliases: ['モンハン', 'モンハンライズ', 'mhライズ', 'lモンハンライズ', 'モンスターハンターライズ'],
+        aliases: ['モンハンライズ', 'mhライズ', 'lモンハンライズ', 'モンスターハンターライズ'],
+        exactAliases: ['モンハン'],
         settingLevels: ['1', '2', '3', '4', '5', '6'],
         specs: {
             '1': { combined: 309.5, rate: 97.9 },
@@ -420,7 +423,8 @@ const OTHER_MACHINES = [
         id: 'shin_hanabi',
         name: '新ハナビ',
         series: 'normal',
-        aliases: ['新花火', 'ハナビ', 's新ハナビ'],
+        aliases: ['新花火', 's新ハナビ'],
+        exactAliases: ['ハナビ'],
         settingLevels: ['1', '2', '5', '6'], // 4段階設定（1,2,5,6）
         specs: {
             '1': { bb: 297.9, rb: 356.2, combined: 162.2, rate: 102.0 },
@@ -446,7 +450,8 @@ const OTHER_MACHINES = [
         id: 'disc_up_2',
         name: 'パチスロ ディスクアップ2',
         series: 'normal',
-        aliases: ['ディスク2', 'ディスクアップ', 'ディスクアップ2', 'ディスクウルトラリミックス'],
+        aliases: ['ディスク2', 'ディスクアップ2', 'sディスクアップ2'],
+        exactAliases: ['ディスクアップ'],
         settingLevels: ['1', '2', '5', '6'], // 4段階設定（1,2,5,6）
         specs: {
             '1': { bb: 287.4, rb: 496.5, combined: 182.0, rate: 103.0 },
@@ -461,35 +466,46 @@ const ALL_MACHINES = [...JUGGLER_MACHINES, ...HANAHANA_MACHINES, ...OTHER_MACHIN
 
 /**
  * 生の機種名またはユーザー入力（略称可）から該当する機種スペックを検索する
+ * 誤爆防止のため、短い汎用エイリアス（exactAliases）は完全一致専用とし、部分一致は3文字以上の候補に限定する
  */
 function findMachineSpec(rawName) {
     if (!rawName) return null;
     const norm = normalizeText(rawName);
     if (!norm) return null;
 
-    // 1. ID・正式名称・エイリアスの完全一致
+    // 1. ID・正式名称・aliases・exactAliases の完全一致
     for (const m of ALL_MACHINES) {
         if (m.id === rawName || normalizeText(m.name) === norm) return m;
         if (m.aliases && m.aliases.some(a => normalizeText(a) === norm)) return m;
+        if (m.exactAliases && m.exactAliases.some(a => normalizeText(a) === norm)) return m;
     }
 
-    // 2. 部分一致（長いキーワードを優先して誤爆を防ぐ）
+    // 2. 部分一致（入力文字列が3文字以上の正式名・aliasを含む場合を最優先）
     let bestMatch = null;
     let bestScore = 0;
     for (const m of ALL_MACHINES) {
-        const candidates = [m.name, ...(m.aliases || [])].map(normalizeText);
+        const candidates = [m.name, ...(m.aliases || [])].map(normalizeText).filter(c => c.length >= 3);
         for (const c of candidates) {
-            if (!c) continue;
-            if (norm.includes(c) || c.includes(norm)) {
-                const score = Math.min(norm.length, c.length);
-                if (score > bestScore && score >= 2) {
-                    bestScore = score;
+            if (norm.includes(c)) {
+                if (c.length > bestScore) {
+                    bestScore = c.length;
                     bestMatch = m;
                 }
             }
         }
     }
-    return bestMatch;
+    if (bestMatch) return bestMatch;
+
+    // 3. ユーザーが正式名の一部を入力した場合（4文字以上かつ逆包含）
+    if (norm.length >= 4) {
+        for (const m of ALL_MACHINES) {
+            const candidates = [m.name, ...(m.aliases || [])].map(normalizeText);
+            if (candidates.some(c => c.includes(norm))) {
+                return m;
+            }
+        }
+    }
+    return null;
 }
 
 /**

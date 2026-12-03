@@ -1,6 +1,7 @@
 const { Pool } = require('pg');
 const fs = require('node:fs');
 const path = require('node:path');
+const { parsePositiveInt } = require('../utils/urlValidator');
 
 // ローカル開発用フォールバックファイル（DATABASE_URL未設定時のみ使用）
 const LOCAL_DB_PATH = path.join(__dirname, '..', 'local_db.json');
@@ -15,6 +16,10 @@ let localStore = {
     minrepo_daily_cache: {},
     nextHallId: 1
 };
+
+function sleep(ms) {
+    return new Promise(resolve => setTimeout(resolve, ms));
+}
 
 function loadLocalStore() {
     try {
@@ -37,6 +42,7 @@ function saveLocalStore() {
 
 /**
  * データベースを初期化し、必要なテーブルを作成する
+ * DATABASE_URL 設定時は指数バックオフでリトライし、接続不可なら例外をスローする（揮発フォールバックによるデータ消失を防止）
  */
 async function initDb() {
     const dbUrl = process.env.DATABASE_URL;
@@ -52,76 +58,95 @@ async function initDb() {
         connectionString: dbUrl,
         ssl: isLocalHost ? false : { rejectUnauthorized: false },
         max: 10,
-        idleTimeoutMillis: 30000
+        idleTimeoutMillis: 30000,
+        connectionTimeoutMillis: 10000
     });
 
-    try {
-        await pool.query('SELECT 1');
-        usePostgres = true;
-        console.log('[DB] PostgreSQL に接続しました。');
+    // アイドル接続切断等でプロセス全体がクラッシュするのを防止
+    pool.on('error', (err) => {
+        console.error('[DB Pool Error] アイドル接続でエラーが発生しました:', err);
+    });
 
-        // テーブル自動作成
-        await pool.query(`
-            CREATE TABLE IF NOT EXISTS guild_settings (
-                guild_id TEXT PRIMARY KEY,
-                notification_channel_id TEXT,
-                voice_channel_ids JSONB NOT NULL DEFAULT '[]'::jsonb,
-                minrepo_channel_id TEXT,
-                updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-            );
-        `);
-
-        await pool.query(`
-            CREATE TABLE IF NOT EXISTS users (
-                discord_id TEXT PRIMARY KEY,
-                username TEXT NOT NULL,
-                avatar TEXT,
-                updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-            );
-        `);
-
-        await pool.query(`
-            CREATE TABLE IF NOT EXISTS user_halls (
-                id SERIAL PRIMARY KEY,
-                discord_id TEXT NOT NULL,
-                hall_name TEXT NOT NULL,
-                minrepo_url TEXT NOT NULL,
-                created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-            );
-        `);
-
-        await pool.query(`
-            CREATE INDEX IF NOT EXISTS idx_user_halls_discord_id ON user_halls(discord_id);
-        `);
-
-        await pool.query(`
-            CREATE TABLE IF NOT EXISTS hall_floor_maps (
-                hall_id INTEGER PRIMARY KEY REFERENCES user_halls(id) ON DELETE CASCADE,
-                image_data TEXT,
-                image_width INTEGER DEFAULT 0,
-                image_height INTEGER DEFAULT 0,
-                slots_json JSONB NOT NULL DEFAULT '[]'::jsonb,
-                updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-            );
-        `);
-
-        await pool.query(`
-            CREATE TABLE IF NOT EXISTS minrepo_daily_cache (
-                hall_url TEXT NOT NULL,
-                target_date TEXT NOT NULL,
-                article_url TEXT,
-                units_json JSONB NOT NULL DEFAULT '[]'::jsonb,
-                fetched_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-                PRIMARY KEY (hall_url, target_date)
-            );
-        `);
-
-        console.log('[DB] テーブル初期化が完了しました。');
-    } catch (error) {
-        console.error('[DB] PostgreSQL 初期化エラー。ローカルフォールバックへ切り替えます:', error);
-        usePostgres = false;
-        loadLocalStore();
+    const maxRetries = 3;
+    let lastError = null;
+    for (let attempt = 1; attempt <= maxRetries; attempt++) {
+        try {
+            await pool.query('SELECT 1');
+            lastError = null;
+            break;
+        } catch (err) {
+            lastError = err;
+            console.error(`[DB] PostgreSQL 接続試行 ${attempt}/${maxRetries} 失敗:`, err.message);
+            if (attempt < maxRetries) {
+                await sleep(1000 * Math.pow(2, attempt - 1));
+            }
+        }
     }
+
+    if (lastError) {
+        throw new Error(`PostgreSQL への接続に失敗しました: ${lastError.message}`);
+    }
+
+    usePostgres = true;
+    console.log('[DB] PostgreSQL に接続しました。');
+
+    // テーブル自動作成
+    await pool.query(`
+        CREATE TABLE IF NOT EXISTS guild_settings (
+            guild_id TEXT PRIMARY KEY,
+            notification_channel_id TEXT,
+            voice_channel_ids JSONB NOT NULL DEFAULT '[]'::jsonb,
+            minrepo_channel_id TEXT,
+            updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        );
+    `);
+
+    await pool.query(`
+        CREATE TABLE IF NOT EXISTS users (
+            discord_id TEXT PRIMARY KEY,
+            username TEXT NOT NULL,
+            avatar TEXT,
+            updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        );
+    `);
+
+    await pool.query(`
+        CREATE TABLE IF NOT EXISTS user_halls (
+            id SERIAL PRIMARY KEY,
+            discord_id TEXT NOT NULL,
+            hall_name TEXT NOT NULL,
+            minrepo_url TEXT NOT NULL,
+            created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        );
+    `);
+
+    await pool.query(`
+        CREATE INDEX IF NOT EXISTS idx_user_halls_discord_id ON user_halls(discord_id);
+    `);
+
+    await pool.query(`
+        CREATE TABLE IF NOT EXISTS hall_floor_maps (
+            hall_id INTEGER PRIMARY KEY REFERENCES user_halls(id) ON DELETE CASCADE,
+            image_data TEXT,
+            image_width INTEGER DEFAULT 0,
+            image_height INTEGER DEFAULT 0,
+            slots_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+            updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        );
+    `);
+
+    await pool.query(`
+        CREATE TABLE IF NOT EXISTS minrepo_daily_cache (
+            hall_url TEXT NOT NULL,
+            target_date TEXT NOT NULL,
+            article_url TEXT,
+            units_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+            fetched_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+            PRIMARY KEY (hall_url, target_date)
+        );
+    `);
+
+    console.log('[DB] テーブル初期化が完了しました。');
 }
 
 // ---------------- サーバー設定（通話通知・みんレポCH） ----------------
@@ -134,8 +159,7 @@ async function getGuildSettings(guildId) {
         'SELECT guild_id, notification_channel_id, voice_channel_ids, minrepo_channel_id FROM guild_settings WHERE guild_id = $1',
         [guildId]
     );
-    if (rows.length === 0) return null;
-    return rows[0];
+    return rows[0] || null;
 }
 
 async function saveGuildSettings(guildId, { notification_channel_id, voice_channel_ids, minrepo_channel_id }) {
@@ -212,7 +236,9 @@ async function getUserHalls(discordId) {
 }
 
 async function getHallById(hallId, discordId) {
-    const idNum = Number(hallId);
+    const idNum = parsePositiveInt(hallId);
+    if (!idNum) return null;
+
     if (!usePostgres) {
         return localStore.user_halls.find(h => h.id === idNum && (!discordId || h.discord_id === discordId)) || null;
     }
@@ -225,12 +251,14 @@ async function getHallById(hallId, discordId) {
 }
 
 async function addUserHall(discordId, hallName, minrepoUrl) {
+    const cleanName = String(hallName).trim().slice(0, 80);
+    const cleanUrl = String(minrepoUrl).trim();
     if (!usePostgres) {
         const hall = {
             id: localStore.nextHallId++,
             discord_id: discordId,
-            hall_name: hallName.trim(),
-            minrepo_url: minrepoUrl.trim(),
+            hall_name: cleanName,
+            minrepo_url: cleanUrl,
             created_at: new Date().toISOString()
         };
         localStore.user_halls.push(hall);
@@ -239,36 +267,45 @@ async function addUserHall(discordId, hallName, minrepoUrl) {
     }
     const { rows } = await pool.query(
         'INSERT INTO user_halls (discord_id, hall_name, minrepo_url) VALUES ($1, $2, $3) RETURNING id, discord_id, hall_name, minrepo_url, created_at',
-        [discordId, hallName.trim(), minrepoUrl.trim()]
+        [discordId, cleanName, cleanUrl]
     );
     return rows[0];
 }
 
 async function updateUserHall(hallId, discordId, hallName, minrepoUrl) {
-    const idNum = Number(hallId);
+    const idNum = parsePositiveInt(hallId);
+    if (!idNum) return null;
+
+    const cleanName = String(hallName).trim().slice(0, 80);
+    const cleanUrl = String(minrepoUrl).trim();
     if (!usePostgres) {
         const hall = localStore.user_halls.find(h => h.id === idNum && h.discord_id === discordId);
         if (!hall) return null;
-        hall.hall_name = hallName.trim();
-        hall.minrepo_url = minrepoUrl.trim();
+        hall.hall_name = cleanName;
+        hall.minrepo_url = cleanUrl;
         saveLocalStore();
         return hall;
     }
     const { rows } = await pool.query(
         'UPDATE user_halls SET hall_name = $1, minrepo_url = $2 WHERE id = $3 AND discord_id = $4 RETURNING id, discord_id, hall_name, minrepo_url, created_at',
-        [hallName.trim(), minrepoUrl.trim(), idNum, discordId]
+        [cleanName, cleanUrl, idNum, discordId]
     );
     return rows[0] || null;
 }
 
 async function deleteUserHall(hallId, discordId) {
-    const idNum = Number(hallId);
+    const idNum = parsePositiveInt(hallId);
+    if (!idNum) return false;
+
     if (!usePostgres) {
         const before = localStore.user_halls.length;
         localStore.user_halls = localStore.user_halls.filter(h => !(h.id === idNum && h.discord_id === discordId));
-        delete localStore.hall_floor_maps[idNum];
-        saveLocalStore();
-        return localStore.user_halls.length < before;
+        if (localStore.user_halls.length < before) {
+            delete localStore.hall_floor_maps[idNum];
+            saveLocalStore();
+            return true;
+        }
+        return false;
     }
     const { rowCount } = await pool.query(
         'DELETE FROM user_halls WHERE id = $1 AND discord_id = $2',
@@ -280,7 +317,9 @@ async function deleteUserHall(hallId, discordId) {
 // ---------------- フロアマップ ----------------
 
 async function getFloorMap(hallId) {
-    const idNum = Number(hallId);
+    const idNum = parsePositiveInt(hallId);
+    if (!idNum) return null;
+
     if (!usePostgres) {
         return localStore.hall_floor_maps[idNum] || null;
     }
@@ -292,14 +331,21 @@ async function getFloorMap(hallId) {
 }
 
 async function saveFloorMap(hallId, { image_data, image_width, image_height, slots_json }) {
-    const idNum = Number(hallId);
+    const idNum = parsePositiveInt(hallId);
+    if (!idNum) return null;
+
+    const safeW = Number.isInteger(image_width) && image_width >= 0 ? image_width : 0;
+    const safeH = Number.isInteger(image_height) && image_height >= 0 ? image_height : 0;
+    const safeSlots = Array.isArray(slots_json) ? slots_json : [];
+
     if (!usePostgres) {
+        const prev = localStore.hall_floor_maps[idNum];
         localStore.hall_floor_maps[idNum] = {
             hall_id: idNum,
-            image_data: image_data || null,
-            image_width: image_width || 0,
-            image_height: image_height || 0,
-            slots_json: slots_json || [],
+            image_data: image_data ?? prev?.image_data ?? null,
+            image_width: safeW || prev?.image_width || 0,
+            image_height: safeH || prev?.image_height || 0,
+            slots_json: safeSlots,
             updated_at: new Date().toISOString()
         };
         saveLocalStore();
@@ -316,7 +362,7 @@ async function saveFloorMap(hallId, { image_data, image_width, image_height, slo
             slots_json = EXCLUDED.slots_json,
             updated_at = NOW()
         RETURNING hall_id, image_data, image_width, image_height, slots_json, updated_at
-    `, [idNum, image_data || null, image_width || 0, image_height || 0, JSON.stringify(slots_json || [])]);
+    `, [idNum, image_data || null, safeW, safeH, JSON.stringify(safeSlots)]);
     return rows[0];
 }
 
