@@ -77,12 +77,13 @@ async function analyzeHallHekomi(hallUrl, options = {}) {
             const d = entry.daily.find(x => x.date === dateStr);
             if (!d) break;
             if (!isMachineMatch(latestDay.machineName, d.machineName)) break;
-            sameMachineDaily.push(d);
             if (d.diff < 0) {
+                sameMachineDaily.push(d);
                 consecutiveMinusDays++;
                 consecutiveDiff += d.diff;
                 consecutiveGames += d.games;
             } else {
+                if (mode === 'yesterday') sameMachineDaily.push(d);
                 break;
             }
         }

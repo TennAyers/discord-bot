@@ -529,7 +529,7 @@ function isMachineMatch(query, targetMachineName) {
     // クエリがマスターに一致する場合、その正式名やエイリアスで部分一致もチェック
     if (qSpec) {
         const terms = [qSpec.name, ...(qSpec.aliases || [])].map(normalizeText);
-        return terms.some(term => term.length >= 2 && (nt.includes(term) || term.includes(nt)));
+        return terms.some(term => term.length >= 3 && (nt.includes(term) || term.includes(nt)));
     }
     return false;
 }

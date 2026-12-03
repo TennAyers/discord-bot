@@ -111,7 +111,7 @@ function createSearchSetupComponents(halls, mode, selectedHallId) {
         .addOptions(
             halls.slice(0, 25).map(h => ({
                 label: (h.hall_name || '名称未設定').slice(0, 100),
-                description: (h.minrepo_url || '').slice(0, 100),
+                ...(h.minrepo_url ? { description: h.minrepo_url.slice(0, 100) } : {}),
                 value: String(h.id),
                 default: String(h.id) === String(effectiveHallId)
             }))

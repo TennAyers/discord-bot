@@ -9,6 +9,7 @@ function isValidMinrepoUrl(rawUrl) {
     try {
         const parsed = new URL(trimmed);
         if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return false;
+        if (parsed.username || parsed.password || parsed.port) return false;
         const host = parsed.hostname.toLowerCase();
         return host === 'min-repo.com' || host.endsWith('.min-repo.com');
     } catch {

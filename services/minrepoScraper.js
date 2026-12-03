@@ -164,8 +164,8 @@ function parseArticleUnits(html) {
             if (cells.length <= Math.max(colIdx.unitNumber, colIdx.diff)) continue;
 
             const rawUnit = String(cells[colIdx.unitNumber] || '').trim();
-            // 合計・平均・台数サマリー行（例: "平均", "合計", "30台"）を除外
-            if (!rawUnit || /平均|合計|総計|計|台/.test(rawUnit)) continue;
+            // 合計・平均・台数サマリー行（例: "平均", "合計", "30台"）を除外（※"101番台"は許可）
+            if (!rawUnit || /平均|合計|総計|^計$|\d+\s*台$/.test(rawUnit)) continue;
             const unitMatch = rawUnit.match(/^\D*(\d+)\D*$/);
             if (!unitMatch) continue;
             const unitNumber = String(parseInt(unitMatch[1], 10));

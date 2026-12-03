@@ -418,8 +418,8 @@ app.put('/api/halls/:id/floormap', requireAuth, async (req, res) => {
 
         const saved = await db.saveFloorMap(hall.id, {
             image_data: image_data ?? null,
-            image_width: Math.max(0, Math.round(Number(image_width) || 0)),
-            image_height: Math.max(0, Math.round(Number(image_height) || 0)),
+            image_width: Math.min(50000, Math.max(0, Math.round(Number(image_width) || 0))),
+            image_height: Math.min(50000, Math.max(0, Math.round(Number(image_height) || 0))),
             slots_json: sanitizedSlots
         });
         res.json({ floorMap: saved });

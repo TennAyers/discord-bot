@@ -274,10 +274,10 @@ function renderUnitCardHtml(u, mode) {
     : `差枚 ${escapeHtml(formatSigned(mainDiffVal))}枚`;
 
   let smallRoleHtml = '';
-  if (l.grape && l.grape.prob) {
+  if (l.grape) {
     smallRoleHtml = `
       <div class="small-role-box">
-        🍇 <strong>ぶどう逆算:</strong> ${escapeHtml(l.grape.label)}（約${Number(l.grape.count)}回）
+        🍇 <strong>ぶどう逆算:</strong> ${escapeHtml(l.grape.label)}${l.grape.prob ? `（約${Number(l.grape.count)}回）` : ''}
       </div>`;
   } else if (l.hanahanaBell) {
     const hb = l.hanahanaBell;
@@ -358,22 +358,24 @@ async function loadFloorMapForActiveHall(expectedHallId) {
   };
 
   if (state.floorMap.image_data) {
-    loadFloorImageObject(state.floorMap.image_data);
+    loadFloorImageObject(state.floorMap.image_data, hallId);
   } else {
     state.floorImageObj = null;
     drawFloorCanvas();
   }
 }
 
-function loadFloorImageObject(dataUrl) {
+function loadFloorImageObject(dataUrl, expectedHallId = null) {
   const img = new Image();
   img.onload = () => {
+    if (expectedHallId && state.activeHall?.id !== expectedHallId) return;
     state.floorImageObj = img;
     state.floorMap.image_width = img.width;
     state.floorMap.image_height = img.height;
     drawFloorCanvas();
   };
   img.onerror = () => {
+    if (expectedHallId && state.activeHall?.id !== expectedHallId) return;
     state.floorImageObj = null;
     $('floorMapStatus').textContent = '⚠️ フロア画像の読み込みに失敗しました。別の画像を選択してください。';
     drawFloorCanvas();
@@ -1181,6 +1183,13 @@ function bindEvents() {
 
     state.pendingIslandRect = rect;
     $('islandModal').classList.remove('hidden');
+  });
+
+  window.addEventListener('pointercancel', () => {
+    state.dragAction = null;
+    state.dragStart = null;
+    state.dragRect = null;
+    drawFloorCanvas();
   });
 
   $('cancelIslandBtn').addEventListener('click', () => {
