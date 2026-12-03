@@ -1,4 +1,4 @@
-const { Client, Collection, Events, GatewayIntentBits, ActivityType } = require('discord.js');
+const { Client, Collection, Events, GatewayIntentBits, ActivityType, MessageFlags } = require('discord.js');
 const fs = require('node:fs');
 const path = require('node:path');
 require('dotenv').config();
@@ -15,9 +15,8 @@ const client = new Client({
 });
 
 client.commands = new Collection();
-client.lobbies = new Collection();
 
-//-----------コマンドを読み込む--------------------------
+// ----------- コマンドを読み込む -----------
 const slashcommandsPath = path.join(__dirname, 'commands');
 const slashcommandFiles = fs.readdirSync(slashcommandsPath).filter(file => file.endsWith('.js'));
 
@@ -28,11 +27,11 @@ for (const file of slashcommandFiles) {
         client.commands.set(command.data.name, command);
         console.log(`-> [Loaded Command] ${command.data.name}`);
     } else {
-        console.log(`[WARNING] The command at ${slashfilePath} is missing a required "data" or "execute" property.`);
+        console.log(`[WARNING] ${slashfilePath} に "data" または "execute" がありません。`);
     }
 }
 
-//-----------イベントを読み込む--------------------------
+// ----------- イベントを読み込む -----------
 const eventsPath = path.join(__dirname, 'events');
 const eventsFiles = fs.readdirSync(eventsPath).filter(file => file.endsWith('.js'));
 
@@ -47,27 +46,48 @@ for (const file of eventsFiles) {
     console.log(`-> [Loaded Event] ${event.name}`);
 }
 
-//-----------インタラクションを処理する--------------------------
+// ----------- インタラクションを処理する（コマンド・ボタン・プルダウン・モーダル統合） -----------
 client.on(Events.InteractionCreate, async interaction => {
-    if (interaction.isChatInputCommand()) {
-        const command = client.commands.get(interaction.commandName);
-        if (!command) {
-            console.error(`No command matching ${interaction.commandName} was found.`);
+    try {
+        if (interaction.isChatInputCommand()) {
+            const command = client.commands.get(interaction.commandName);
+            if (!command) {
+                console.error(`No command matching ${interaction.commandName} was found.`);
+                return;
+            }
+            await command.execute(interaction, client);
             return;
         }
-        try {
-            await command.execute(interaction, client);
-        } catch (error) {
-            console.error(error);
-            if (interaction.replied || interaction.deferred) {
-                await interaction.followUp({ content: 'コマンドの実行中にエラーが発生しました。', ephemeral: true });
-            } else {
-                await interaction.reply({ content: 'コマンドの実行中にエラーが発生しました。', ephemeral: true });
+
+        if (interaction.isMessageComponent()) {
+            for (const command of client.commands.values()) {
+                if (typeof command.handleComponent === 'function') {
+                    const handled = await command.handleComponent(interaction, client);
+                    if (handled) return;
+                }
             }
+            return;
+        }
+
+        if (interaction.isModalSubmit()) {
+            for (const command of client.commands.values()) {
+                if (typeof command.handleModal === 'function') {
+                    const handled = await command.handleModal(interaction, client);
+                    if (handled) return;
+                }
+            }
+            return;
+        }
+    } catch (error) {
+        console.error('[Interaction Error]', error);
+        const msg = { content: '処理中にエラーが発生しました。', flags: MessageFlags.Ephemeral };
+        if (interaction.replied || interaction.deferred) {
+            await interaction.followUp(msg).catch(() => {});
+        } else {
+            await interaction.reply(msg).catch(() => {});
         }
     }
 });
-
 
 client.once(Events.ClientReady, async c => {
     console.log(`Ready! Logged in as ${c.user.tag}`);
@@ -79,9 +99,19 @@ client.once(Events.ClientReady, async c => {
     }
     const activity = {
         type: ActivityType.Watching,
-        name: "サーバーを監視中"
+        name: 'サーバーと出玉を監視中'
     };
     client.user.setPresence({ activities: [activity], status: 'online' });
 });
 
-client.login(process.env.TOKEN);
+function startBot() {
+    if (!process.env.TOKEN) {
+        console.warn('[Bot] TOKEN が未設定のため Discord Bot のログインをスキップします（Webサーバーのみ稼働）。');
+        return;
+    }
+    client.login(process.env.TOKEN).catch(err => {
+        console.error('[Bot] ログインエラー:', err);
+    });
+}
+
+module.exports = { client, startBot };

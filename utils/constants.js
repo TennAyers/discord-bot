@@ -39,19 +39,4 @@ const RANK_CATEGORIES = {
     "レディアント": ["レディアント"]
 };
 
-const MAP_LIST = {
-    "アセント": "map_1.png",
-    "スプリット": "map_2.png",
-    "ヘイヴン": "map_3.png",
-    "バインド": "map_4.png",
-    "アイスボックス": "map_5.png",
-    "ブリーズ": "map_6.png",
-    "フラクチャー": "map_7.png",
-    "パール": "map_8.png",
-    "ロータス": "map_9.png",
-    "サンセット": "map_10.avif",
-    "アビス": "map_11.png",
-    "カロード": "map_12.png"
-};
-
-module.exports = { RANK_ROLES, RANK_CATEGORIES, MAP_LIST };
+module.exports = { RANK_ROLES, RANK_CATEGORIES };

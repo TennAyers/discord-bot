@@ -1,0 +1,409 @@
+const {
+    SlashCommandBuilder,
+    PermissionFlagsBits,
+    MessageFlags,
+    EmbedBuilder,
+    ActionRowBuilder,
+    StringSelectMenuBuilder
+} = require('discord.js');
+const db = require('../db');
+const { findMachineSpec } = require('../data/machines');
+const { analyzeHallHekomi } = require('../services/hallAnalyzer');
+const {
+    createMinrepoPanelMessage,
+    createAddHallModal,
+    createSearchSetupComponents,
+    createCustomSearchModal,
+    createAnalysisResultEmbed
+} = require('../components/minrepoView');
+
+/**
+ * みんレポ専用チャンネル設定がある場合、実行チャンネルをチェックする
+ */
+async function checkAllowedChannel(interaction) {
+    if (!interaction.guild) return true;
+    const settings = await db.getGuildSettings(interaction.guild.id);
+    if (settings?.minrepo_channel_id && interaction.channelId !== settings.minrepo_channel_id) {
+        await interaction.reply({
+            content: `❌ みんレポ機能は専用チャンネル（<#${settings.minrepo_channel_id}>）で利用してください。`,
+            flags: MessageFlags.Ephemeral
+        });
+        return false;
+    }
+    return true;
+}
+
+/**
+ * ユーザー情報をDBへ同期する
+ */
+async function syncDiscordUser(user) {
+    await db.upsertUser({
+        discord_id: user.id,
+        username: user.globalName || user.username,
+        avatar: user.avatar
+    });
+}
+
+module.exports = {
+    data: new SlashCommandBuilder()
+        .setName('minrepo')
+        .setDescription('みんレポ解析・マイホール登録・へこみ台検索を行います。')
+        .addSubcommand(sub =>
+            sub.setName('panel')
+                .setDescription('専用チャンネルに常設の操作パネルを設置します。（管理者のみ）')
+        )
+        .addSubcommand(sub =>
+            sub.setName('add')
+                .setDescription('よく行くホール（店舗名とみんレポURL）を登録します。')
+                .addStringOption(opt => opt.setName('name').setDescription('店舗名').setRequired(true))
+                .addStringOption(opt => opt.setName('url').setDescription('みんレポのホールURL').setRequired(true))
+        )
+        .addSubcommand(sub =>
+            sub.setName('list')
+                .setDescription('登録済みのマイホール一覧を表示します。')
+        )
+        .addSubcommand(sub =>
+            sub.setName('search')
+                .setDescription('登録ホールまたはURLから前日・連日へこみ台を検索します。')
+                .addStringOption(opt =>
+                    opt.setName('mode')
+                        .setDescription('検索モード')
+                        .setRequired(true)
+                        .addChoices(
+                            { name: '前日へこみ台', value: 'yesterday' },
+                            { name: '連日へこみ台', value: 'consecutive' }
+                        )
+                )
+                .addStringOption(opt => opt.setName('hall').setDescription('マイホール名の一部 または みんレポURL（省略時は1件目のマイホール）').setRequired(false))
+                .addStringOption(opt => opt.setName('machine').setDescription('機種名（略称OK、省略時は全機種）').setRequired(false))
+                .addIntegerOption(opt => opt.setName('days').setDescription('連日検索の日数（2〜7日、デフォルト3）').setMinValue(2).setMaxValue(7).setRequired(false))
+                .addIntegerOption(opt => opt.setName('max_diff').setDescription('差枚上限（デフォルト -1000、0ならマイナス全般）').setRequired(false))
+                .addIntegerOption(opt => opt.setName('min_games').setDescription('最低G数（デフォルト 1000）').setMinValue(0).setRequired(false))
+        ),
+
+    async execute(interaction) {
+        const sub = interaction.options.getSubcommand();
+        await syncDiscordUser(interaction.user);
+
+        // パネル設置（管理者のみ）
+        if (sub === 'panel') {
+            if (!interaction.memberPermissions?.has(PermissionFlagsBits.Administrator)) {
+                return interaction.reply({ content: '❌ このコマンドは管理者のみ実行できます。', flags: MessageFlags.Ephemeral });
+            }
+            const panelMsg = createMinrepoPanelMessage();
+            await interaction.reply(panelMsg);
+            return;
+        }
+
+        if (!(await checkAllowedChannel(interaction))) return;
+
+        // マイホール登録
+        if (sub === 'add') {
+            const name = interaction.options.getString('name');
+            const url = interaction.options.getString('url');
+            if (!/^https?:\/\/.*min-repo\.com/i.test(url)) {
+                return interaction.reply({ content: '❌ 有効なみんレポ（min-repo.com）のURLを入力してください。', flags: MessageFlags.Ephemeral });
+            }
+            const hall = await db.addUserHall(interaction.user.id, name, url);
+            return interaction.reply({
+                content: `✅ マイホールを登録しました！\n**${hall.hall_name}**\n${hall.minrepo_url}`,
+                flags: MessageFlags.Ephemeral
+            });
+        }
+
+        // マイホール一覧
+        if (sub === 'list') {
+            return await sendHallList(interaction);
+        }
+
+        // へこみ台検索
+        if (sub === 'search') {
+            const mode = interaction.options.getString('mode');
+            const hallInput = interaction.options.getString('hall');
+            const machineQuery = interaction.options.getString('machine') || 'all';
+            const days = interaction.options.getInteger('days') || (mode === 'consecutive' ? 3 : 1);
+            const maxDiff = interaction.options.getInteger('max_diff') ?? -1000;
+            const minGames = interaction.options.getInteger('min_games') ?? 1000;
+
+            let targetUrl = null;
+            let hallName = '指定ホール';
+
+            if (hallInput && /^https?:\/\//i.test(hallInput)) {
+                targetUrl = hallInput;
+            } else {
+                const halls = await db.getUserHalls(interaction.user.id);
+                if (halls.length === 0) {
+                    return interaction.reply({
+                        content: '❌ マイホールが登録されていません。`/minrepo add` または操作パネルの「🏠 ホール登録」から登録してください。',
+                        flags: MessageFlags.Ephemeral
+                    });
+                }
+                const matched = hallInput
+                    ? halls.find(h => h.hall_name.includes(hallInput) || String(h.id) === hallInput)
+                    : halls[0];
+                if (!matched) {
+                    return interaction.reply({ content: `❌ 「${hallInput}」に一致するマイホールが見つかりません。`, flags: MessageFlags.Ephemeral });
+                }
+                targetUrl = matched.minrepo_url;
+                hallName = matched.hall_name;
+            }
+
+            await interaction.deferReply();
+            try {
+                const spec = findMachineSpec(machineQuery);
+                const result = await analyzeHallHekomi(targetUrl, {
+                    mode,
+                    days,
+                    machineQuery,
+                    maxDiff,
+                    minGames
+                });
+                const embed = createAnalysisResultEmbed(hallName, mode, {
+                    days,
+                    machineQuery,
+                    machineLabel: spec ? spec.name : (machineQuery === 'all' ? '全機種' : machineQuery),
+                    maxDiff,
+                    minGames
+                }, result);
+                await interaction.editReply({ embeds: [embed] });
+            } catch (error) {
+                console.error('[minrepo search error]', error);
+                await interaction.editReply({ content: `❌ 解析中にエラーが発生しました: ${error.message}` });
+            }
+        }
+    },
+
+    /**
+     * ボタン・セレクトメニュー操作のハンドラ
+     */
+    async handleComponent(interaction) {
+        const id = interaction.customId;
+        if (!id.startsWith('minrepo_')) return false;
+
+        await syncDiscordUser(interaction.user);
+
+        // ホール登録モーダルを開く
+        if (id === 'minrepo_open_add_modal') {
+            await interaction.showModal(createAddHallModal());
+            return true;
+        }
+
+        // マイホール一覧表示
+        if (id === 'minrepo_list_halls') {
+            await sendHallList(interaction);
+            return true;
+        }
+
+        // マイホール削除
+        if (id === 'minrepo_delete_hall_select') {
+            const hallId = interaction.values[0];
+            const deleted = await db.deleteUserHall(hallId, interaction.user.id);
+            await interaction.update({
+                content: deleted ? '🗑️ 選択したマイホールを削除しました。' : '❌ 削除対象が見つかりませんでした。',
+                embeds: [],
+                components: []
+            });
+            return true;
+        }
+
+        // 検索開始（前日 / 連日）
+        if (id === 'minrepo_start_search_yesterday' || id === 'minrepo_start_search_consecutive') {
+            const mode = id.endsWith('consecutive') ? 'consecutive' : 'yesterday';
+            const halls = await db.getUserHalls(interaction.user.id);
+            if (halls.length === 0) {
+                await interaction.reply({
+                    content: '❌ 先に「🏠 ホール登録」からよく行くホールを登録してください。',
+                    flags: MessageFlags.Ephemeral
+                });
+                return true;
+            }
+            await interaction.reply({
+                content: mode === 'consecutive'
+                    ? '🔥 **連日へこみ検索**：ホールと機種を選択してください（スマスロ等は下のボタンから入力）。'
+                    : '📉 **前日へこみ検索**：ホールと機種を選択してください（スマスロ等は下のボタンから入力）。',
+                components: createSearchSetupComponents(halls, mode, halls[0].id),
+                flags: MessageFlags.Ephemeral
+            });
+            return true;
+        }
+
+        // ホール選択変更
+        if (id.startsWith('minrepo_select_hall_')) {
+            const mode = id.replace('minrepo_select_hall_', '');
+            const selectedHallId = interaction.values[0];
+            const halls = await db.getUserHalls(interaction.user.id);
+            await interaction.update({
+                components: createSearchSetupComponents(halls, mode, selectedHallId)
+            });
+            return true;
+        }
+
+        // 機種プルダウン選択 → 即時解析実行
+        if (id.startsWith('minrepo_select_machine_')) {
+            const parts = id.replace('minrepo_select_machine_', '').split('_');
+            const mode = parts[0];
+            const hallId = parts[1];
+            const machineId = interaction.values[0];
+
+            const hall = await db.getHallById(hallId, interaction.user.id);
+            if (!hall) {
+                await interaction.reply({ content: '❌ ホール情報が見つかりません。', flags: MessageFlags.Ephemeral });
+                return true;
+            }
+
+            await interaction.deferReply();
+            try {
+                const spec = findMachineSpec(machineId);
+                const days = mode === 'consecutive' ? 3 : 1;
+                const result = await analyzeHallHekomi(hall.minrepo_url, {
+                    mode,
+                    days,
+                    machineQuery: machineId,
+                    maxDiff: -1000,
+                    minGames: 1000
+                });
+                const embed = createAnalysisResultEmbed(hall.hall_name, mode, {
+                    days,
+                    machineQuery: machineId,
+                    machineLabel: spec ? spec.name : '全機種',
+                    maxDiff: -1000,
+                    minGames: 1000
+                }, result);
+                await interaction.editReply({ embeds: [embed] });
+            } catch (error) {
+                console.error('[minrepo select_machine error]', error);
+                await interaction.editReply({ content: `❌ 解析エラー: ${error.message}` });
+            }
+            return true;
+        }
+
+        // スマスロ自由入力・詳細検索モーダルを開く
+        if (id.startsWith('minrepo_open_custom_search_')) {
+            const parts = id.replace('minrepo_open_custom_search_', '').split('_');
+            const mode = parts[0];
+            const hallId = parts[1];
+            await interaction.showModal(createCustomSearchModal(mode, hallId));
+            return true;
+        }
+
+        return false;
+    },
+
+    /**
+     * モーダル送信ハンドラ
+     */
+    async handleModal(interaction) {
+        const id = interaction.customId;
+        if (!id.startsWith('minrepo_modal_')) return false;
+
+        await syncDiscordUser(interaction.user);
+
+        // ホール登録モーダル送信
+        if (id === 'minrepo_modal_add_hall') {
+            const name = interaction.fields.getTextInputValue('hall_name').trim();
+            const url = interaction.fields.getTextInputValue('minrepo_url').trim();
+
+            if (!/^https?:\/\/.*min-repo\.com/i.test(url)) {
+                await interaction.reply({
+                    content: '❌ 有効なみんレポ（min-repo.com）のURLを入力してください。',
+                    flags: MessageFlags.Ephemeral
+                });
+                return true;
+            }
+
+            const hall = await db.addUserHall(interaction.user.id, name, url);
+            await interaction.reply({
+                content: `✅ マイホールを登録しました！（Web画面にも自動同期されます）\n**${hall.hall_name}**\n${hall.minrepo_url}`,
+                flags: MessageFlags.Ephemeral
+            });
+            return true;
+        }
+
+        // 詳細検索モーダル送信
+        if (id.startsWith('minrepo_modal_search_')) {
+            const parts = id.replace('minrepo_modal_search_', '').split('_');
+            const mode = parts[0];
+            const hallId = parts[1];
+
+            const hall = await db.getHallById(hallId, interaction.user.id);
+            if (!hall) {
+                await interaction.reply({ content: '❌ ホール情報が見つかりません。', flags: MessageFlags.Ephemeral });
+                return true;
+            }
+
+            const machineQuery = interaction.fields.getTextInputValue('machine_query')?.trim() || 'all';
+            const maxDiffRaw = interaction.fields.getTextInputValue('max_diff')?.trim();
+            const minGamesRaw = interaction.fields.getTextInputValue('min_games')?.trim();
+            const maxDiff = maxDiffRaw !== '' && !Number.isNaN(Number(maxDiffRaw)) ? Number(maxDiffRaw) : -1000;
+            const minGames = minGamesRaw !== '' && !Number.isNaN(Number(minGamesRaw)) ? Number(minGamesRaw) : 1000;
+
+            let days = 1;
+            if (mode === 'consecutive') {
+                const daysRaw = interaction.fields.getTextInputValue('days')?.trim();
+                days = Math.min(Math.max(Number(daysRaw) || 3, 2), 7);
+            }
+
+            await interaction.deferReply();
+            try {
+                const spec = findMachineSpec(machineQuery);
+                const result = await analyzeHallHekomi(hall.minrepo_url, {
+                    mode,
+                    days,
+                    machineQuery,
+                    maxDiff,
+                    minGames
+                });
+                const embed = createAnalysisResultEmbed(hall.hall_name, mode, {
+                    days,
+                    machineQuery,
+                    machineLabel: spec ? spec.name : (machineQuery === 'all' ? '全機種' : machineQuery),
+                    maxDiff,
+                    minGames
+                }, result);
+                await interaction.editReply({ embeds: [embed] });
+            } catch (error) {
+                console.error('[minrepo modal_search error]', error);
+                await interaction.editReply({ content: `❌ 解析エラー: ${error.message}` });
+            }
+            return true;
+        }
+
+        return false;
+    }
+};
+
+/**
+ * マイホール一覧と削除メニューを返信するヘルパー
+ */
+async function sendHallList(interaction) {
+    const halls = await db.getUserHalls(interaction.user.id);
+    if (halls.length === 0) {
+        return interaction.reply({
+            content: '📋 登録されているマイホールはまだありません。「🏠 ホール登録」または `/minrepo add` で追加してください。',
+            flags: MessageFlags.Ephemeral
+        });
+    }
+
+    const embed = new EmbedBuilder()
+        .setTitle(`📋 ${interaction.user.displayName} さんのマイホール一覧`)
+        .setColor(0x2ecc71)
+        .setDescription(
+            halls.map((h, i) => `**${i + 1}. ${h.hall_name}**\n${h.minrepo_url}`).join('\n\n')
+        );
+
+    const deleteMenu = new StringSelectMenuBuilder()
+        .setCustomId('minrepo_delete_hall_select')
+        .setPlaceholder('削除したいホールがあれば選択...')
+        .addOptions(
+            halls.slice(0, 25).map(h => ({
+                label: `🗑️ ${h.hall_name}`.slice(0, 100),
+                value: String(h.id)
+            }))
+        );
+
+    return interaction.reply({
+        embeds: [embed],
+        components: [new ActionRowBuilder().addComponents(deleteMenu)],
+        flags: MessageFlags.Ephemeral
+    });
+}

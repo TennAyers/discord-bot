@@ -1,14 +1,267 @@
 <!DOCTYPE html>
-<html lang="jp">
-  <head>
-    <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Botのページ</title>
-  </head>
-  <style>
-  </style>
-  <body>
-    <h1>Hello!!</h1>
-    <p>このページにBotの使い方書くのもあり</p>
-  </body>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>みんレポ解析 ＆ フロアヒートマップ</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-icon">🎰</span>
+      <div>
+        <h1>みんレポ解析＆フロアマップ</h1>
+        <p class="subtitle">へこみ台抽出・小役逆算・設定判別・出玉ヒートマップ</p>
+      </div>
+    </div>
+    <div id="authArea" class="auth-area">
+      <span class="muted">読み込み中...</span>
+    </div>
+  </header>
+
+  <!-- 未ログイン画面 -->
+  <main id="loginView" class="login-view hidden">
+    <div class="login-card">
+      <h2>Discordアカウントでログイン</h2>
+      <p>Discord Bot と同じマイホール情報・フロアマップをリアルタイムで共有できます。</p>
+      <div class="login-actions">
+        <a id="discordLoginBtn" href="/auth/discord" class="btn btn-discord">Discordでログイン</a>
+        <button id="devLoginBtn" class="btn btn-secondary hidden">開発用ローカルログイン</button>
+      </div>
+      <ul class="feature-list">
+        <li>✅ 前日へこみ台・連日へこみ台の一括解析</li>
+        <li>✅ ジャグラーぶどう逆算 ＆ ハナハナベル3パターン逆算</li>
+        <li>✅ 機種別設定段階（6段階・5段階・4段階）対応の設定判別スコア</li>
+        <li>✅ フロアマップ画像自動検出 ＆ カレンダー出玉ヒートマップ（新台入替対応）</li>
+      </ul>
+    </div>
+  </main>
+
+  <!-- ログイン後メイン画面 -->
+  <div id="appView" class="app-layout hidden">
+    <!-- 左サイドバー：マイホール管理 -->
+    <aside class="sidebar">
+      <div class="panel-header">
+        <h2>🏠 マイホール</h2>
+        <button id="toggleAddHallBtn" class="btn btn-sm btn-primary">＋ 追加</button>
+      </div>
+
+      <form id="addHallForm" class="card form-card hidden">
+        <label>店舗名
+          <input type="text" id="newHallName" placeholder="例: エスパス新宿歌舞伎町店" required />
+        </label>
+        <label>みんレポURL
+          <input type="url" id="newHallUrl" placeholder="https://min-repo.com/tag/..." required />
+        </label>
+        <div class="form-actions">
+          <button type="submit" class="btn btn-primary btn-sm">登録</button>
+          <button type="button" id="cancelAddHallBtn" class="btn btn-secondary btn-sm">キャンセル</button>
+        </div>
+      </form>
+
+      <div id="hallList" class="hall-list">
+        <p class="muted">ホールを読み込み中...</p>
+      </div>
+    </aside>
+
+    <!-- 右メインコンテンツ -->
+    <section class="main-content">
+      <div id="noHallNotice" class="empty-state hidden">
+        <h3>まずはマイホールを登録してください</h3>
+        <p>左側の「＋ 追加」またはDiscordの専用チャンネルから店舗名とみんレポURLを登録できます。</p>
+      </div>
+
+      <div id="hallWorkspace" class="hidden">
+        <div class="workspace-header">
+          <div>
+            <h2 id="activeHallTitle">ホール名</h2>
+            <a id="activeHallLink" href="#" target="_blank" rel="noopener" class="hall-url-link"></a>
+          </div>
+          <div class="tabs">
+            <button class="tab-btn active" data-tab="analyze">📉 へこみ台解析・設定判別</button>
+            <button class="tab-btn" data-tab="floormap">🗺️ フロアマップ・カレンダー</button>
+          </div>
+        </div>
+
+        <!-- タブ1: へこみ台解析 -->
+        <div id="tab-analyze" class="tab-panel active">
+          <form id="analyzeForm" class="filter-bar card">
+            <div class="filter-grid">
+              <label>検索モード
+                <select id="analyzeMode">
+                  <option value="yesterday">前日へこみ台</option>
+                  <option value="consecutive">連日へこみ台</option>
+                </select>
+              </label>
+
+              <label>機種選択（ジャグラー・ハナハナ昇順）
+                <select id="machineSelect">
+                  <option value="all">【全機種】すべて</option>
+                </select>
+              </label>
+
+              <label>スマスロ等 自由入力（略称OK）
+                <input type="text" id="machineFreeInput" placeholder="例: 北斗 / モンキー / からくり" />
+              </label>
+
+              <label>差枚上限（以下）
+                <input type="number" id="maxDiffInput" value="-1000" step="100" />
+              </label>
+
+              <label>最低G数
+                <input type="number" id="minGamesInput" value="1000" min="0" step="100" />
+              </label>
+
+              <label id="daysFieldWrap" class="hidden">対象日数（連日）
+                <select id="daysSelect">
+                  <option value="2">2日間</option>
+                  <option value="3" selected>3日間</option>
+                  <option value="4">4日間</option>
+                  <option value="5">5日間</option>
+                  <option value="6">6日間</option>
+                  <option value="7">7日間</option>
+                </select>
+              </label>
+
+              <label>並び順
+                <select id="sortBySelect">
+                  <option value="totalDiff">累計差枚が低い順</option>
+                  <option value="consecutive">連続マイナス日数順</option>
+                  <option value="yesterdayDiff">前日差枚が低い順</option>
+                </select>
+              </label>
+            </div>
+            <div class="filter-actions">
+              <button type="submit" class="btn btn-primary" id="runAnalyzeBtn">🔍 解析を実行</button>
+              <span id="analyzeStatus" class="status-text"></span>
+            </div>
+          </form>
+
+          <div id="analyzeSummary" class="summary-bar hidden"></div>
+          <div id="analyzeResults" class="results-grid"></div>
+        </div>
+
+        <!-- タブ2: フロアマップ＆カレンダーヒートマップ -->
+        <div id="tab-floormap" class="tab-panel">
+          <div class="floormap-toolbar card">
+            <div class="toolbar-row">
+              <div class="calendar-controls">
+                <label class="inline-label">📅 日付選択
+                  <input type="date" id="floorDateInput" />
+                </label>
+                <button id="loadFloorDateBtn" class="btn btn-primary btn-sm">この日のデータを表示</button>
+                <button id="refreshDatesBtn" class="btn btn-secondary btn-sm">取得可能日を更新</button>
+              </div>
+              <div class="mode-switch">
+                <button id="viewModeBtn" class="btn btn-sm btn-primary">👁️ 閲覧モード</button>
+                <button id="editModeBtn" class="btn btn-sm btn-secondary">✏️ レイアウト編集モード</button>
+              </div>
+            </div>
+
+            <div id="availableDatesBar" class="date-chips"></div>
+
+            <!-- 編集モード専用ツール -->
+            <div id="floorEditorTools" class="editor-tools hidden">
+              <div class="editor-group">
+                <label class="btn btn-sm btn-secondary file-btn">
+                  🖼️ フロア画像を読込
+                  <input type="file" id="floorImageInput" accept="image/*" hidden />
+                </label>
+                <label class="inline-label">検出感度
+                  <input type="range" id="detectThreshold" min="150" max="245" value="215" />
+                </label>
+                <button id="autoDetectBtn" class="btn btn-sm btn-warning">✨ 島・台を自動検出</button>
+                <button id="undoFloorBtn" class="btn btn-sm btn-secondary" title="直前の編集を取り消す">↩️ 元に戻す</button>
+                <button id="clearSlotsBtn" class="btn btn-sm btn-danger">全枠クリア</button>
+                <button id="saveFloorMapBtn" class="btn btn-sm btn-success">💾 マップをDB保存</button>
+              </div>
+
+              <!-- 手動編集ツール切替 -->
+              <div class="editor-subtools">
+                <span class="tool-label">編集ツール:</span>
+                <button type="button" class="btn btn-sm tool-btn active" data-tool="add">➕ 島・台を追加</button>
+                <button type="button" class="btn btn-sm tool-btn" data-tool="move">✋ 移動・リサイズ</button>
+                <button type="button" class="btn btn-sm tool-btn" data-tool="swap">🔁 台の入れ替え</button>
+                <button type="button" class="btn btn-sm tool-btn" data-tool="delete">🗑️ クリックで削除</button>
+                <label class="inline-label move-group-toggle">
+                  <input type="checkbox" id="moveIslandTogether" /> 島ごと一括移動
+                </label>
+              </div>
+
+              <p id="editorHintText" class="hint-text">
+                💡 【島・台を追加】画像上をドラッグして島（長方形・L字・コの字・1台）を配置できます。
+              </p>
+            </div>
+
+            <!-- ヒートマップ凡例 -->
+            <div class="legend-bar">
+              <span>差枚色分け:</span>
+              <span class="legend-item"><i style="background:#ef4444"></i>+3000以上</span>
+              <span class="legend-item"><i style="background:#f97316"></i>+1000〜</span>
+              <span class="legend-item"><i style="background:#facc15"></i>+1〜</span>
+              <span class="legend-item"><i style="background:#60a5fa"></i>-1〜-999</span>
+              <span class="legend-item"><i style="background:#2563eb"></i>-1000〜</span>
+              <span class="legend-item"><i style="background:#1e3a8a"></i>-3000以下</span>
+              <span class="legend-item"><i style="background:#4b5563"></i>データなし</span>
+            </div>
+          </div>
+
+          <div class="floormap-workspace">
+            <div class="canvas-wrapper card">
+              <canvas id="floorCanvas" width="900" height="600"></canvas>
+              <div id="floorMapStatus" class="status-text"></div>
+            </div>
+            <div id="slotDetailPanel" class="detail-panel card">
+              <h3>台の詳細</h3>
+              <p class="muted">フロアマップ上の台枠をクリックすると、選択日の機種名・差枚・BB/RB・小役逆算・設定判別が表示されます。</p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <!-- 島ブロック連番割当モーダル -->
+  <div id="islandModal" class="modal hidden">
+    <div class="modal-content card">
+      <h3>島ブロックの形状・台番割当</h3>
+      <label>島の形状
+        <select id="islandShape">
+          <option value="rect">長方形（通常・両面島）</option>
+          <option value="l_tl">L字型（左・上）</option>
+          <option value="l_tr">L字型（右・上）</option>
+          <option value="l_bl">L字型（左・下）</option>
+          <option value="l_br">L字型（右・下）</option>
+          <option value="u_top">コの字型（上開き）</option>
+          <option value="u_bottom">コの字型（下開き）</option>
+          <option value="single">1台のみ配置</option>
+        </select>
+      </label>
+      <label>開始台番
+        <input type="number" id="islandStartUnit" value="1" min="1" />
+      </label>
+      <label>横方向の台数（列）
+        <input type="number" id="islandCols" value="5" min="1" max="50" />
+      </label>
+      <label>縦方向の段数（行：両面島なら2）
+        <input type="number" id="islandRows" value="2" min="1" max="20" />
+      </label>
+      <label>連番の方向
+        <select id="islandOrder">
+          <option value="ltr">左→右（昇順）</option>
+          <option value="rtl">右→左（降順）</option>
+          <option value="ttb">上→下（昇順）</option>
+          <option value="snake">蛇行（上段左→右・下段右→左）</option>
+        </select>
+      </label>
+      <div class="form-actions">
+        <button id="confirmIslandBtn" class="btn btn-primary btn-sm">配置する</button>
+        <button id="cancelIslandBtn" class="btn btn-secondary btn-sm">キャンセル</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="/app.js"></script>
+</body>
 </html>
