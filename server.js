@@ -37,7 +37,13 @@ const COOKIE_BASE_OPTIONS = {
 app.set('trust proxy', 1);
 app.use(express.json({ limit: '10mb' }));
 app.use(cookieParser());
-app.use(express.static(path.join(__dirname, 'pages')));
+app.use(express.static(path.join(__dirname, 'pages'), {
+    etag: true,
+    maxAge: 0,
+    setHeaders: (res) => {
+        res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+    }
+}));
 
 // ---------------- HMAC署名付きセッションCookieヘルパー ----------------
 
