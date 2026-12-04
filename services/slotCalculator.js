@@ -242,7 +242,9 @@ function estimateSetting(spec, { games, diffCoins, bb, rb, mainSmallResult }) {
  */
 function analyzeUnitMetrics(unit) {
     const games = Number.isFinite(Number(unit.games)) ? Number(unit.games) : 0;
-    const diff = Number.isFinite(Number(unit.diff)) ? Number(unit.diff) : 0;
+    // みんレポで差枚が隠れていて分からなかった台。数値としては 0 のままにし、差枚を使う計算はしない
+    const diffMissing = unit.diffMissing === true || unit.diff === null;
+    const diff = !diffMissing && Number.isFinite(Number(unit.diff)) ? Number(unit.diff) : 0;
     const bb = (unit.bb !== null && unit.bb !== undefined && Number.isFinite(Number(unit.bb))) ? Number(unit.bb) : null;
     const rb = (unit.rb !== null && unit.rb !== undefined && Number.isFinite(Number(unit.rb))) ? Number(unit.rb) : null;
     const totalBonus = (bb !== null && rb !== null) ? (bb + rb) : null;
@@ -251,12 +253,14 @@ function analyzeUnitMetrics(unit) {
     const bbProb = bb !== null ? calcDenom(games, bb) : null;
     const rbProb = rb !== null ? calcDenom(games, rb) : null;
     const combinedProb = totalBonus !== null ? calcDenom(games, totalBonus) : null;
-    const payoutRate = calcPayoutRate(games, diff);
+    const payoutRate = diffMissing ? null : calcPayoutRate(games, diff);
 
     let grape = null;
     let hanahanaBell = null;
 
-    if (spec?.series === 'juggler') {
+    if (diffMissing) {
+        // 小役の逆算には差枚が要る
+    } else if (spec?.series === 'juggler') {
         grape = reverseCalculateJugglerGrape(spec, games, diff, bb, rb);
     } else if (spec?.series === 'hanahana') {
         hanahanaBell = reverseCalculateHanahanaBell(spec, games, diff, bb, rb);
@@ -264,7 +268,7 @@ function analyzeUnitMetrics(unit) {
 
     const settingEstimation = estimateSetting(spec, {
         games,
-        diffCoins: diff,
+        diffCoins: diffMissing ? null : diff,
         bb,
         rb,
         mainSmallResult: spec?.series === 'juggler' ? grape : hanahanaBell
@@ -277,6 +281,7 @@ function analyzeUnitMetrics(unit) {
         series: spec ? spec.series : 'other',
         games,
         diff,
+        diffMissing,
         bb,
         rb,
         bbProb,

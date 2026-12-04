@@ -122,6 +122,9 @@ async function analyzeHallHekomi(hallUrl, options = {}) {
         const gamesForFilter = mode === 'range' ? rangeGames : latestDay.games;
         if (gamesForFilter < minGames) continue;
 
+        // 差枚が隠れていて分からない台は判定できないので外す（0 として数えると誤判定になる）
+        if (latestDay.diffMissing) continue;
+
         if (mode === 'yesterday' || mode === 'date') {
             if (latestDay.diff > maxDiff) continue;
         } else if (mode === 'range') {

@@ -1,9 +1,27 @@
+/**
+ * みんレポからホールの日別データ（全台の差枚・G数、ジャグラー・ハナハナなどは BB・RB も）を集める。
+ *
+ * 1 日分の集め方（日付ページ・機種ページは普通の fetch では空なので、画面なしのブラウザで開く）:
+ *   1. 日付ページ（/123456/）を開く … 確認を通し、機種ページへのリンクを集める
+ *   2. 全台ページ（?kishu=all）… 全台の 台番・機種・差枚・G数
+ *   3. スペックが登録されている機種（data/machines.js）だけ機種ページを開く … BB・RB と、隠れた差枚の補完
+ * 差枚が隠れていて補えなかった台は diff: null・diffMissing: true（0 にはしない）。
+ * BB・RB を取っていない機種は bb/rb: null（不明）。
+ * 日付の一覧（店舗タグページ）は普通の fetch で読めるので、ブラウザは使わない。
+ */
 const cheerio = require('cheerio');
 const db = require('../db');
 const { isValidMinrepoUrl } = require('../utils/urlValidator');
+const { findMachineSpec } = require('../data/machines');
+const { withBrowser, MIN_HTML, USER_AGENT } = require('./browserFetcher');
+const {
+    normalizeName, parseKishuPage, parseAllMachinesPage, findKishuLinks, listPageUrls
+} = require('./minrepoParser');
 
-const USER_AGENT = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36';
 const REQUEST_INTERVAL_MS = 800;
+// キャッシュの形式。読み方を変えたら上げる（古い形式＝日付ページの十数台だけのキャッシュは取り直す）
+const CACHE_VERSION = 2;
+const MAX_LIST_PAGES = 5;
 
 function sleep(ms) {
     return new Promise(resolve => setTimeout(resolve, ms));
@@ -82,7 +100,7 @@ function extractDateString(text, fallbackYear = null) {
 }
 
 /**
- * URLからHTMLを取得する（SSRF防止のため必ずみんレポドメインを検証）
+ * URLからHTMLを普通の fetch で取得する（SSRF防止のため必ずみんレポドメインを検証）
  */
 async function fetchHtml(url) {
     if (!isValidMinrepoUrl(url)) {
@@ -210,65 +228,186 @@ function parseArticleUnits(html) {
     };
 }
 
+const isDayPageUrl = url => /min-repo\.com\/\d{4,}\/?(\?.*)?$/.test(url);
+
+/** 一覧ページの HTML。普通の fetch で中身が無ければブラウザで開く。 */
+async function fetchListHtml(url) {
+    try {
+        const html = await fetchHtml(url);
+        if (html.length >= MIN_HTML && html.includes('table_wrap')) return html;
+        console.warn(`[minrepo] 一覧ページが普通の取得では空でした。ブラウザで開きます: ${url}`);
+    } catch (err) {
+        if (!isValidMinrepoUrl(url)) throw err;
+        console.warn(`[minrepo] 一覧ページの取得に失敗。ブラウザで開きます: ${url} ${err.message}`);
+    }
+    return withBrowser(tab => tab.get(url));
+}
+
+/** 店舗タグページの日付一覧 → [{ date, url, title }]。表が見つからなければページ内のリンクから探す */
+function parseDateRows(html, baseUrl) {
+    const $ = cheerio.load(html);
+    const out = [];
+    const take = (el, containerText) => {
+        const href = $(el).attr('href');
+        if (!href) return;
+        let url;
+        try { url = new URL(href, baseUrl).toString(); } catch { return; }
+        if (!isValidMinrepoUrl(url) || !isDayPageUrl(url)) return;
+        const title = $(el).text().trim();
+        const date = extractDateString(title) || (containerText ? extractDateString(containerText) : null);
+        if (date) out.push({ date, url, title: title || date });
+    };
+    $('.table_wrap tr').each((_, tr) => {
+        const a = $(tr).find('td a[href]').first();
+        if (a.length) take(a);
+    });
+    if (out.length === 0) {
+        $('a[href]').each((_, el) => take(el, $(el).closest('tr, li, article').text().trim()));
+    }
+    return out;
+}
+
 /**
- * ホールURL（タグ一覧ページ or 個別記事URL）から日別レポート記事一覧を取得する
+ * ホールURL（タグ一覧ページ or 個別記事URL）から日別レポート記事一覧を取得する（新しい順）
  */
 async function fetchHallArticleList(hallUrl, limit = 14) {
-    const html = await fetchHtml(hallUrl);
-    const $ = cheerio.load(html);
-    const articles = [];
-    const seenDates = new Set();
-
-    // 1. まず個別レポートページそのものかチェック
-    const directParsed = parseArticleUnits(html);
-    if (directParsed.units.length >= 5) {
-        const dateStr = directParsed.date || getJstNowParts().dateStr;
-        return [{
-            date: dateStr,
-            url: hallUrl,
-            title: $('h1').first().text().trim() || 'レポート',
-            preloadedUnits: directParsed.units
-        }];
+    if (!isValidMinrepoUrl(hallUrl)) {
+        throw new Error('許可されていないURLです（min-repo.com のみ対応）。');
+    }
+    if (isDayPageUrl(hallUrl)) {
+        // 日付ページそのものが登録されている
+        const url = hallUrl.split('?')[0];
+        const html = await withBrowser(tab => tab.get(url));
+        const title = cheerio.load(html)('h1').first().text().trim() || 'レポート';
+        return [{ date: extractDateString(title) || getJstNowParts().dateStr, url, title }];
     }
 
-    // 2. タグ・ホール一覧ページから個別記事へのリンクを抽出
-    $('a[href]').each((_, el) => {
-        const href = $(el).attr('href');
-        const text = $(el).text().trim();
-        if (!href) return;
-
-        let fullUrl = href;
-        try {
-            fullUrl = new URL(href, hallUrl).toString();
-        } catch {
-            return;
+    const byDate = new Map();
+    let html = await fetchListHtml(hallUrl);
+    const pages = listPageUrls(html, hallUrl).filter(isValidMinrepoUrl).slice(0, MAX_LIST_PAGES);
+    for (;;) {
+        for (const a of parseDateRows(html, hallUrl)) {
+            if (!byDate.has(a.date)) byDate.set(a.date, a);
         }
-        if (!isValidMinrepoUrl(fullUrl)) return;
-        if (!/\/\d{4,}\/?(\?.*)?$/.test(fullUrl)) return;
-
-        // 広すぎるdivを避け、リンク自身→tr/li/article の順で日付を抽出
-        const containerText = $(el).closest('tr, li, article').text().trim();
-        const dateStr = extractDateString(text) || extractDateString(containerText);
-        if (!dateStr || seenDates.has(dateStr)) return;
-
-        seenDates.add(dateStr);
-        articles.push({
-            date: dateStr,
-            url: fullUrl,
-            title: text || dateStr
-        });
-    });
-
-    articles.sort((a, b) => b.date.localeCompare(a.date));
-    return articles.slice(0, limit);
+        if (byDate.size >= limit || pages.length === 0) break;
+        html = await fetchListHtml(pages.shift());
+    }
+    return Array.from(byDate.values())
+        .sort((a, b) => b.date.localeCompare(a.date))
+        .slice(0, limit);
 }
+
+/** BB・RB まで取る機種か（data/machines.js にスペックが登録されている機種だけ） */
+function wantsDetail(machineName) {
+    const spec = findMachineSpec(machineName);
+    return Boolean(spec && spec.specs);
+}
+
+/**
+ * 1 日分の全台データをブラウザで集める → [{ unitNumber, machineName, diff, games, bb, rb, diffMissing?, v }]
+ */
+async function scrapeDayUnits(dayUrl) {
+    if (!isValidMinrepoUrl(dayUrl)) {
+        throw new Error('許可されていないURLです（min-repo.com のみ対応）。');
+    }
+    const base = dayUrl.split('?')[0];
+    return withBrowser(async tab => {
+        const dayHtml = await tab.get(base);
+        const links = findKishuLinks(dayHtml, base).filter(l => isValidMinrepoUrl(l.url));
+
+        // 全台
+        let units = [];
+        try {
+            const allHtml = await tab.get(`${base}?kishu=all`, { referer: base, wantTable: true });
+            units = parseAllMachinesPage(allHtml).map(u => ({ ...u, bb: null, rb: null }));
+            links.push(...findKishuLinks(allHtml, base).filter(l => isValidMinrepoUrl(l.url)));
+        } catch (err) {
+            console.warn(`[minrepo] 全台ページを読めませんでした: ${base} ${err.message}`);
+        }
+        if (units.length === 0) {
+            // 日付ページの表（バラエティ表など）だけでも
+            units = parseArticleUnits(dayHtml).units.map(u => ({ ...u }));
+        }
+        const byNum = new Map(units.map(u => [u.unitNumber, u]));
+
+        const linkByName = new Map();
+        for (const l of links) {
+            const key = normalizeName(l.name);
+            if (!linkByName.has(key)) linkByName.set(key, l);
+        }
+
+        // BB・RB を取る機種。全台が読めなかったときは、日付ページのリンクからも探す
+        const detailNames = [...new Set([
+            ...units.map(u => u.machineName),
+            ...(units.length < 20 ? links.map(l => l.name) : [])
+        ])].filter(n => n && wantsDetail(n));
+
+        let recovered = 0;
+        for (const name of detailNames) {
+            const link = linkByName.get(normalizeName(name));
+            const url = link ? link.url : `${base}?kishu=${encodeURIComponent(name)}`;
+            let rows = [];
+            try {
+                rows = parseKishuPage(await tab.get(url, { referer: base, wantTable: true }));
+            } catch (err) {
+                console.warn(`[minrepo] 機種ページを読めませんでした: ${name} ${err.message}`);
+            }
+            if (rows.length === 0 && link) {
+                // 直接開いて読めなければ、日付ページからリンクをクリックし直す
+                try {
+                    await tab.get(base);
+                    const html = await tab.click(link.href);
+                    if (html) rows = parseKishuPage(html);
+                } catch { /* 下で記録 */ }
+            }
+            if (rows.length === 0) {
+                console.warn(`[minrepo] ${name}: 表が読めませんでした（${url}）`);
+                continue;
+            }
+            for (const r of rows) {
+                if (r.diffRecovered) recovered++;
+                const u = byNum.get(r.unitNumber);
+                if (!u) {
+                    const nu = { unitNumber: r.unitNumber, machineName: name, diff: r.diff, games: r.games, bb: r.bb, rb: r.rb };
+                    units.push(nu);
+                    byNum.set(nu.unitNumber, nu);
+                    continue;
+                }
+                u.bb = r.bb;
+                u.rb = r.rb;
+                if (u.diff === null && r.diff !== null) u.diff = r.diff;
+                if (!u.games && r.games) u.games = r.games;
+            }
+        }
+
+        const result = units.map(u => ({
+            unitNumber: u.unitNumber,
+            machineName: u.machineName,
+            diff: u.diff,
+            games: u.games ?? 0,
+            bb: u.bb ?? null,
+            rb: u.rb ?? null,
+            ...(u.diff === null ? { diffMissing: true } : {}),
+            v: CACHE_VERSION
+        })).sort((a, b) => Number(a.unitNumber) - Number(b.unitNumber));
+
+        const missing = result.filter(u => u.diffMissing).length;
+        console.log(`[minrepo] ${base}: ${result.length}台（BB・RB ${detailNames.length}機種` +
+            `${recovered ? ` / 隠れた差枚 ${recovered}台を補完` : ''}${missing ? ` / 差枚不明 ${missing}台` : ''}）`);
+        return result;
+    });
+}
+
+/** 今の読み方で保存したキャッシュか（古い形式は取り直す） */
+const isFreshCache = c => Boolean(c && Array.isArray(c.units_json) && c.units_json.length > 0
+    && c.units_json[0].v === CACHE_VERSION);
 
 /**
  * 指定ホール・指定日の全台データを取得する（DBキャッシュ優先）
  */
 async function getHallUnitsForDate(hallUrl, targetDate, articleUrl = null, preloadedUnits = null) {
     const cached = await db.getDailyCache(hallUrl, targetDate);
-    if (cached && Array.isArray(cached.units_json) && cached.units_json.length > 0) {
+    if (isFreshCache(cached)) {
         return {
             date: targetDate,
             articleUrl: cached.article_url,
@@ -277,14 +416,9 @@ async function getHallUnitsForDate(hallUrl, targetDate, articleUrl = null, prelo
         };
     }
 
-    if (preloadedUnits && preloadedUnits.length > 0) {
+    if (preloadedUnits && preloadedUnits.length > 0 && preloadedUnits[0].v === CACHE_VERSION) {
         await db.saveDailyCache(hallUrl, targetDate, articleUrl || hallUrl, preloadedUnits);
-        return {
-            date: targetDate,
-            articleUrl: articleUrl || hallUrl,
-            units: preloadedUnits,
-            fromCache: false
-        };
+        return { date: targetDate, articleUrl: articleUrl || hallUrl, units: preloadedUnits, fromCache: false };
     }
 
     let resolvedUrl = articleUrl;
@@ -294,23 +428,18 @@ async function getHallUnitsForDate(hallUrl, targetDate, articleUrl = null, prelo
         if (!found) {
             return { date: targetDate, articleUrl: null, units: [], fromCache: false };
         }
-        if (found.preloadedUnits) {
-            await db.saveDailyCache(hallUrl, targetDate, found.url, found.preloadedUnits);
-            return { date: targetDate, articleUrl: found.url, units: found.preloadedUnits, fromCache: false };
-        }
         resolvedUrl = found.url;
     }
 
-    const html = await fetchHtml(resolvedUrl);
-    const parsed = parseArticleUnits(html);
-    if (parsed.units.length > 0) {
-        await db.saveDailyCache(hallUrl, targetDate, resolvedUrl, parsed.units);
+    const units = await scrapeDayUnits(resolvedUrl);
+    if (units.length > 0) {
+        await db.saveDailyCache(hallUrl, targetDate, resolvedUrl, units);
     }
 
     return {
         date: targetDate,
         articleUrl: resolvedUrl,
-        units: parsed.units,
+        units,
         fromCache: false
     };
 }
@@ -406,5 +535,8 @@ module.exports = {
     fetchHallArticleList,
     getHallUnitsForDate,
     getRecentHallData,
-    collectHallDataByDateRange
+    collectHallDataByDateRange,
+    scrapeDayUnits,
+    isFreshCache,
+    CACHE_VERSION
 };

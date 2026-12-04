@@ -1,7 +1,7 @@
 const db = require('../db');
 const { isValidMinrepoUrl } = require('../utils/urlValidator');
 const { findMachineSpec } = require('../data/machines');
-const { getHallUnitsForDate, fetchHallArticleList } = require('./minrepoScraper');
+const { getHallUnitsForDate, fetchHallArticleList, isFreshCache } = require('./minrepoScraper');
 
 const HALL_INTERVAL_MS = 1500;
 const RETRY_BACKOFF_MS = 30 * 60 * 1000; // 全件失敗時は30分後に再試行
@@ -64,7 +64,7 @@ async function runDailyFetchJob(trigger = 'schedule') {
                 // 1. 先にDBキャッシュを確認（2重リクエスト防止）
                 let data = null;
                 const cached = await db.getDailyCache(hall.minrepo_url, targetDate);
-                if (cached && Array.isArray(cached.units_json) && cached.units_json.length > 0) {
+                if (isFreshCache(cached)) {
                     data = {
                         date: targetDate,
                         articleUrl: cached.article_url,

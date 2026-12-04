@@ -4,7 +4,8 @@
     "node": ">=18.0.0"
   },
   "scripts": {
-    "start": "node server.js"
+    "start": "node server.js",
+    "postinstall": "node scripts/install-browser.js"
   },
   "dependencies": {
     "cheerio": "^1.0.0",
@@ -12,6 +13,7 @@
     "discord.js": "^14.18.0",
     "dotenv": "^16.4.7",
     "express": "^4.21.2",
-    "pg": "^8.13.1"
+    "pg": "^8.13.1",
+    "playwright": "^1.65.2"
   }
 }
