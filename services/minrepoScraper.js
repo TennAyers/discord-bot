@@ -335,10 +335,76 @@ async function getRecentHallData(hallUrl, days = 3) {
     return results;
 }
 
+/**
+ * 指定期間（startDate〜endDate、YYYY-MM-DD）のみんレポ記事を一括取得・DBキャッシュ保存する
+ * 先にDBキャッシュを確認し、未キャッシュ分のみみんレポ一覧から補完（障害時もキャッシュ分は返却）
+ */
+async function collectHallDataByDateRange(hallUrl, startDate, endDate, maxDays = 14) {
+    const sDate = startDate <= endDate ? startDate : endDate;
+    const eDate = startDate <= endDate ? endDate : startDate;
+
+    // 1. 期間内のDBキャッシュ済み日付を先に確認
+    const cachedDates = (await db.getCachedDates(hallUrl))
+        .filter(d => d >= sDate && d <= eDate);
+
+    // 2. みんレポ一覧から期間内記事を取得（一時障害時はキャッシュのみへフォールバック）
+    let liveArticles = [];
+    try {
+        liveArticles = (await fetchHallArticleList(hallUrl, 60))
+            .filter(a => a.date >= sDate && a.date <= eDate);
+    } catch (err) {
+        console.warn('[collectHallDataByDateRange fallback to cache]', err.message);
+    }
+
+    // キャッシュ済み日付とライブ記事を日付キーで統合
+    const dateEntryMap = new Map();
+    for (const d of cachedDates) {
+        dateEntryMap.set(d, { date: d, url: null, preloadedUnits: null });
+    }
+    for (const a of liveArticles) {
+        dateEntryMap.set(a.date, { date: a.date, url: a.url, preloadedUnits: a.preloadedUnits || null });
+    }
+
+    const allMatched = Array.from(dateEntryMap.values()).sort((a, b) => b.date.localeCompare(a.date));
+    const totalMatchedInRange = allMatched.length;
+    const truncated = totalMatchedInRange > maxDays;
+    const targetEntries = allMatched.slice(0, maxDays);
+
+    const results = [];
+    let fetchedNewCount = 0;
+    let cachedCount = 0;
+
+    for (let i = 0; i < targetEntries.length; i++) {
+        const entry = targetEntries[i];
+        const data = await getHallUnitsForDate(hallUrl, entry.date, entry.url, entry.preloadedUnits);
+        results.push(data);
+        if (data.fromCache) {
+            cachedCount++;
+        } else if (data.units && data.units.length > 0) {
+            fetchedNewCount++;
+            if (i < targetEntries.length - 1) {
+                await sleep(REQUEST_INTERVAL_MS);
+            }
+        }
+    }
+
+    return {
+        startDate: sDate,
+        endDate: eDate,
+        matchedCount: targetEntries.length,
+        totalMatchedInRange,
+        truncated,
+        fetchedNewCount,
+        cachedCount,
+        dailyList: results
+    };
+}
+
 module.exports = {
     extractDateString,
     parseArticleUnits,
     fetchHallArticleList,
     getHallUnitsForDate,
-    getRecentHallData
+    getRecentHallData,
+    collectHallDataByDateRange
 };

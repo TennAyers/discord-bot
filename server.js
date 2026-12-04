@@ -6,11 +6,16 @@ const crypto = require('node:crypto');
 const cookieParser = require('cookie-parser');
 
 const db = require('./db');
-const { isValidMinrepoUrl, parsePositiveInt } = require('./utils/urlValidator');
+const { isValidMinrepoUrl, parsePositiveInt, isValidDateString } = require('./utils/urlValidator');
 const { getDropdownMachines, ALL_MACHINES } = require('./data/machines');
-const { fetchHallArticleList } = require('./services/minrepoScraper');
-const { analyzeHallHekomi, getAnalyzedUnitsForDate } = require('./services/hallAnalyzer');
-const { startBot } = require('./main');
+const { fetchHallArticleList, collectHallDataByDateRange } = require('./services/minrepoScraper');
+const { analyzeHallHekomi, getAnalyzedUnitsForDate, getHallLayoutSeed } = require('./services/hallAnalyzer');
+const { startDailyScheduler, getSchedulerStatus } = require('./services/dailyScheduler');
+const { client, startBot } = require('./main');
+
+// /collect のユーザー単位レート制限（30秒クールダウン）
+const collectCooldowns = new Map();
+const COLLECT_COOLDOWN_MS = 30 * 1000;
 
 const app = express();
 const PORT = process.env.PORT || 3000;
@@ -95,10 +100,14 @@ function getCallbackUrl(req) {
     return `${req.protocol}://${req.get('host')}/auth/discord/callback`;
 }
 
-// ---------------- ヘルスチェック ----------------
+// ---------------- ヘルスチェック＆スケジューラ状態 ----------------
 
 app.get('/health', (req, res) => {
     res.json({ ok: true, postgres: db.isPostgresEnabled() });
+});
+
+app.get('/api/scheduler/status', requireAuth, (req, res) => {
+    res.json(getSchedulerStatus());
 });
 
 // ---------------- 認証ルート（Discord OAuth2 + CSRF state保護） ----------------
@@ -161,6 +170,30 @@ app.get('/auth/discord/callback', async (req, res) => {
             throw new Error('Discordユーザー情報取得失敗');
         }
         const discordUser = await userRes.json();
+
+        // ALLOWED_GUILD_ID が設定されている場合は指定サーバー所属メンバーのみログイン許可（Fail-Closed）
+        const allowedGuildIds = String(process.env.ALLOWED_GUILD_ID || '')
+            .split(',')
+            .map(s => s.trim())
+            .filter(Boolean);
+        if (allowedGuildIds.length > 0) {
+            if (!client.isReady()) {
+                return res.redirect('/?error=bot_not_ready');
+            }
+            let isMember = false;
+            for (const gid of allowedGuildIds) {
+                const guild = client.guilds.cache.get(gid);
+                if (!guild) continue;
+                const member = await guild.members.fetch(discordUser.id).catch(() => null);
+                if (member) {
+                    isMember = true;
+                    break;
+                }
+            }
+            if (!isMember) {
+                return res.redirect('/?error=forbidden_guild');
+            }
+        }
 
         const savedUser = await db.upsertUser({
             discord_id: discordUser.id,
@@ -227,10 +260,40 @@ app.get('/api/machines', (req, res) => {
 app.get('/api/halls', requireAuth, async (req, res) => {
     try {
         const halls = await db.getUserHalls(req.user.discord_id);
-        res.json({ halls });
+        const sharedHalls = await db.getAllSharedHalls();
+        res.json({ halls, sharedHalls });
     } catch (error) {
         console.error('[GET /api/halls]', error);
         res.status(500).json({ error: 'マイホール取得に失敗しました。' });
+    }
+});
+
+// 他メンバーの活動ホールを自分のマイホールへコピーする
+app.post('/api/halls/:id/clone', requireAuth, async (req, res) => {
+    try {
+        const hallId = parsePositiveInt(req.params.id);
+        if (!hallId) return res.status(400).json({ error: '無効なホールIDです。' });
+
+        const src = await db.getHallById(hallId);
+        if (!src) return res.status(404).json({ error: 'コピー元のホールが見つかりません。' });
+        if (!isValidMinrepoUrl(src.minrepo_url)) {
+            return res.status(400).json({ error: '登録されているURLが無効です。' });
+        }
+
+        const newHall = await db.addUserHall(req.user.discord_id, src.hall_name, src.minrepo_url);
+        const srcMap = await db.getFloorMap(src.id);
+        if (srcMap && (srcMap.image_data || (srcMap.slots_json && srcMap.slots_json.length > 0))) {
+            await db.saveFloorMap(newHall.id, {
+                image_data: srcMap.image_data,
+                image_width: srcMap.image_width,
+                image_height: srcMap.image_height,
+                slots_json: srcMap.slots_json
+            });
+        }
+        res.status(201).json({ hall: newHall });
+    } catch (error) {
+        console.error('[POST /api/halls/:id/clone]', error);
+        res.status(500).json({ error: 'ホールのコピーに失敗しました。' });
     }
 });
 
@@ -291,12 +354,13 @@ app.delete('/api/halls/:id', requireAuth, async (req, res) => {
 
 // ---------------- みんレポ解析API ----------------
 
+// 閲覧系APIは他メンバーの共有ホールも参照可能（書き込み・削除は本人のみ）
 app.get('/api/halls/:id/articles', requireAuth, async (req, res) => {
     try {
         const hallId = parsePositiveInt(req.params.id);
         if (!hallId) return res.status(400).json({ error: '無効なホールIDです。' });
 
-        const hall = await db.getHallById(hallId, req.user.discord_id);
+        const hall = await db.getHallById(hallId);
         if (!hall) return res.status(404).json({ error: 'ホールが見つかりません。' });
         if (!isValidMinrepoUrl(hall.minrepo_url)) {
             return res.status(400).json({ error: '登録されているURLが無効です。' });
@@ -305,7 +369,7 @@ app.get('/api/halls/:id/articles', requireAuth, async (req, res) => {
         const cachedDates = await db.getCachedDates(hall.minrepo_url);
         let liveArticles = [];
         try {
-            liveArticles = await fetchHallArticleList(hall.minrepo_url, 31);
+            liveArticles = await fetchHallArticleList(hall.minrepo_url, 60);
         } catch (err) {
             console.warn('[fetchHallArticleList fallback to cache]', err.message);
         }
@@ -324,15 +388,34 @@ app.get('/api/halls/:id/analyze', requireAuth, async (req, res) => {
         const hallId = parsePositiveInt(req.params.id);
         if (!hallId) return res.status(400).json({ error: '無効なホールIDです。' });
 
-        const hall = await db.getHallById(hallId, req.user.discord_id);
+        const hall = await db.getHallById(hallId);
         if (!hall) return res.status(404).json({ error: 'ホールが見つかりません。' });
         if (!isValidMinrepoUrl(hall.minrepo_url)) {
             return res.status(400).json({ error: '登録されているURLが無効です。' });
         }
 
+        const mode = String(req.query.mode || 'yesterday');
+        const rawStart = req.query.startDate ? String(req.query.startDate).trim() : '';
+        const rawEnd = req.query.endDate ? String(req.query.endDate).trim() : '';
+
+        if (rawStart && !isValidDateString(rawStart)) {
+            return res.status(400).json({ error: '開始日が無効な日付です（YYYY-MM-DD形式で実在する日付を指定してください）。' });
+        }
+        if (rawEnd && !isValidDateString(rawEnd)) {
+            return res.status(400).json({ error: '終了日が無効な日付です（YYYY-MM-DD形式で実在する日付を指定してください）。' });
+        }
+        if ((mode === 'date' || mode === 'range') && !rawStart) {
+            return res.status(400).json({ error: '指定日・指定期間モードでは開始日（対象日）を指定してください。' });
+        }
+
+        const startDate = rawStart || null;
+        const endDate = mode === 'range' ? (rawEnd || rawStart) : (rawEnd || null);
+
         const result = await analyzeHallHekomi(hall.minrepo_url, {
-            mode: req.query.mode || 'yesterday',
+            mode,
             days: req.query.days,
+            startDate,
+            endDate,
             machineQuery: req.query.machine || 'all',
             maxDiff: req.query.maxDiff,
             minGames: req.query.minGames,
@@ -346,20 +429,63 @@ app.get('/api/halls/:id/analyze', requireAuth, async (req, res) => {
     }
 });
 
+// 指定日付または指定期間のデータをみんレポから一括収集してDBキャッシュへ保存（30秒レート制限付）
+app.post('/api/halls/:id/collect', requireAuth, async (req, res) => {
+    try {
+        const now = Date.now();
+        const lastAt = collectCooldowns.get(req.user.discord_id) || 0;
+        if (now - lastAt < COLLECT_COOLDOWN_MS) {
+            const waitSec = Math.ceil((COLLECT_COOLDOWN_MS - (now - lastAt)) / 1000);
+            return res.status(429).json({ error: `連続実行制限中です。あと ${waitSec} 秒待ってから再実行してください。` });
+        }
+
+        const hallId = parsePositiveInt(req.params.id);
+        if (!hallId) return res.status(400).json({ error: '無効なホールIDです。' });
+
+        const hall = await db.getHallById(hallId);
+        if (!hall) return res.status(404).json({ error: 'ホールが見つかりません。' });
+        if (!isValidMinrepoUrl(hall.minrepo_url)) {
+            return res.status(400).json({ error: '登録されているURLが無効です。' });
+        }
+
+        const startDate = String(req.body?.startDate || '').trim();
+        const endDate = String(req.body?.endDate || startDate).trim();
+        if (!isValidDateString(startDate) || !isValidDateString(endDate)) {
+            return res.status(400).json({ error: '開始日・終了日は実在する YYYY-MM-DD 形式で指定してください。' });
+        }
+
+        collectCooldowns.set(req.user.discord_id, now);
+        const result = await collectHallDataByDateRange(hall.minrepo_url, startDate, endDate, 14);
+        res.json({
+            startDate: result.startDate,
+            endDate: result.endDate,
+            matchedCount: result.matchedCount,
+            totalMatchedInRange: result.totalMatchedInRange,
+            truncated: result.truncated,
+            fetchedNewCount: result.fetchedNewCount,
+            cachedCount: result.cachedCount,
+            dates: result.dailyList.map(d => ({ date: d.date, unitCount: d.units.length, fromCache: d.fromCache }))
+        });
+    } catch (error) {
+        console.error('[POST /api/halls/:id/collect]', error);
+        res.status(500).json({ error: '指定期間データの収集に失敗しました。' });
+    }
+});
+
 app.get('/api/halls/:id/daily', requireAuth, async (req, res) => {
     try {
         const hallId = parsePositiveInt(req.params.id);
         if (!hallId) return res.status(400).json({ error: '無効なホールIDです。' });
 
-        const hall = await db.getHallById(hallId, req.user.discord_id);
+        const hall = await db.getHallById(hallId);
         if (!hall) return res.status(404).json({ error: 'ホールが見つかりません。' });
         if (!isValidMinrepoUrl(hall.minrepo_url)) {
             return res.status(400).json({ error: '登録されているURLが無効です。' });
         }
 
         const targetDate = String(req.query.date || '').trim();
-        if (!/^\d{4}-\d{2}-\d{2}$/.test(targetDate)) {
-            return res.status(400).json({ error: 'date は YYYY-MM-DD 形式で指定してください。' });
+        if (!isValidDateString(targetDate)) {
+            return res.status(400).json({ error: 'date は実在する YYYY-MM-DD 形式で指定してください。' });
         }
 
         const data = await getAnalyzedUnitsForDate(hall.minrepo_url, targetDate);
@@ -370,6 +496,26 @@ app.get('/api/halls/:id/daily', requireAuth, async (req, res) => {
     }
 });
 
+// 新規フロアマップ生成用：最新日の全台データ＋機種別連続台番ブロックを取得
+app.get('/api/halls/:id/layout-seed', requireAuth, async (req, res) => {
+    try {
+        const hallId = parsePositiveInt(req.params.id);
+        if (!hallId) return res.status(400).json({ error: '無効なホールIDです。' });
+
+        const hall = await db.getHallById(hallId);
+        if (!hall) return res.status(404).json({ error: 'ホールが見つかりません。' });
+        if (!isValidMinrepoUrl(hall.minrepo_url)) {
+            return res.status(400).json({ error: '登録されているURLが無効です。' });
+        }
+
+        const seed = await getHallLayoutSeed(hall.minrepo_url);
+        res.json({ hall, ...seed });
+    } catch (error) {
+        console.error('[GET /api/halls/:id/layout-seed]', error);
+        res.status(500).json({ error: '最新全台データの取得に失敗しました。' });
+    }
+});
+
 // ---------------- フロアマップAPI ----------------
 
 app.get('/api/halls/:id/floormap', requireAuth, async (req, res) => {
@@ -377,11 +523,14 @@ app.get('/api/halls/:id/floormap', requireAuth, async (req, res) => {
         const hallId = parsePositiveInt(req.params.id);
         if (!hallId) return res.status(400).json({ error: '無効なホールIDです。' });
 
-        const hall = await db.getHallById(hallId, req.user.discord_id);
+        const hall = await db.getHallById(hallId);
         if (!hall) return res.status(404).json({ error: 'ホールが見つかりません。' });
 
         const floorMap = await db.getFloorMap(hall.id);
-        res.json({ floorMap: floorMap || { hall_id: hall.id, image_data: null, image_width: 0, image_height: 0, slots_json: [] } });
+        res.json({
+            isOwner: hall.discord_id === req.user.discord_id,
+            floorMap: floorMap || { hall_id: hall.id, image_data: null, image_width: 0, image_height: 0, slots_json: [] }
+        });
     } catch (error) {
         console.error('[GET /api/halls/:id/floormap]', error);
         res.status(500).json({ error: 'フロアマップ取得に失敗しました。' });
@@ -438,6 +587,7 @@ app.get('/', (req, res) => {
 
 async function bootstrap() {
     await db.initDb();
+    await startDailyScheduler();
     app.listen(PORT, () => {
         console.log(`サーバーを開きました (PORT: ${PORT})`);
     });

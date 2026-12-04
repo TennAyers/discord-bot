@@ -63,6 +63,13 @@
       <div id="hallList" class="hall-list">
         <p class="muted">ホールを読み込み中...</p>
       </div>
+
+      <div class="panel-header shared-header">
+        <h2>🌐 みんなの活動ホール</h2>
+      </div>
+      <div id="sharedHallList" class="hall-list">
+        <p class="muted">メンバーのホールを読み込み中...</p>
+      </div>
     </aside>
 
     <!-- 右メインコンテンツ -->
@@ -75,7 +82,11 @@
       <div id="hallWorkspace" class="hidden">
         <div class="workspace-header">
           <div>
-            <h2 id="activeHallTitle">ホール名</h2>
+            <div class="hall-title-row">
+              <h2 id="activeHallTitle">ホール名</h2>
+              <span id="activeHallOwnerBadge" class="owner-badge hidden"></span>
+              <button id="cloneActiveHallBtn" class="btn btn-sm btn-secondary hidden">📋 マイホールにコピー</button>
+            </div>
             <a id="activeHallLink" href="#" target="_blank" rel="noopener" class="hall-url-link"></a>
           </div>
           <div class="tabs">
@@ -92,7 +103,17 @@
                 <select id="analyzeMode">
                   <option value="yesterday">前日へこみ台</option>
                   <option value="consecutive">連日へこみ台</option>
+                  <option value="date">📅 指定日の解析</option>
+                  <option value="range">📆 指定期間の累計解析</option>
                 </select>
+              </label>
+
+              <label id="startDateFieldWrap" class="hidden">開始日（または対象日）
+                <input type="date" id="analyzeStartDate" />
+              </label>
+
+              <label id="endDateFieldWrap" class="hidden">終了日
+                <input type="date" id="analyzeEndDate" />
               </label>
 
               <label>機種選択（ジャグラー・ハナハナ昇順）
@@ -159,6 +180,16 @@
               </div>
             </div>
 
+            <!-- 指定期間一括データ収集バー -->
+            <div class="collect-range-bar">
+              <span class="tool-label">📥 期間データ収集:</span>
+              <input type="date" id="collectStartDate" />
+              <span>〜</span>
+              <input type="date" id="collectEndDate" />
+              <button id="collectRangeBtn" class="btn btn-sm btn-primary">みんレポから一括収集（最大14日）</button>
+              <span id="collectRangeStatus" class="status-text"></span>
+            </div>
+
             <div id="availableDatesBar" class="date-chips"></div>
 
             <!-- 編集モード専用ツール -->
@@ -168,19 +199,24 @@
                   🖼️ フロア画像を読込
                   <input type="file" id="floorImageInput" accept="image/*" hidden />
                 </label>
-                <label class="inline-label">検出感度
-                  <input type="range" id="detectThreshold" min="150" max="245" value="215" />
+                <label class="inline-label" title="値が低いほど薄い枠線まで検出します">枠線感度
+                  <input type="range" id="detectThreshold" min="10" max="70" value="28" />
+                  <span id="detectThresholdVal" class="muted">28 (低=敏感)</span>
                 </label>
-                <button id="autoDetectBtn" class="btn btn-sm btn-warning">✨ 島・台を自動検出</button>
+                <button id="fetchSeedBtn" class="btn btn-sm btn-primary" title="みんレポから最新全台データ・機種ブロックを取得">📥 最新全台データ取得</button>
+                <button id="autoDetectBtn" class="btn btn-sm btn-warning">✨ 全データ取得＆自動検出</button>
                 <button id="undoFloorBtn" class="btn btn-sm btn-secondary" title="直前の編集を取り消す">↩️ 元に戻す</button>
-                <button id="clearSlotsBtn" class="btn btn-sm btn-danger">全枠クリア</button>
                 <button id="saveFloorMapBtn" class="btn btn-sm btn-success">💾 マップをDB保存</button>
+                <span class="toolbar-spacer"></span>
+                <button id="clearSlotsBtn" class="btn btn-sm btn-danger">🗑️ 全枠クリア</button>
               </div>
 
               <!-- 手動編集ツール切替 -->
               <div class="editor-subtools">
                 <span class="tool-label">編集ツール:</span>
                 <button type="button" class="btn btn-sm tool-btn active" data-tool="add">➕ 島・台を追加</button>
+                <button type="button" class="btn btn-sm tool-btn" data-tool="quad">🔵 4点円卓・変形島</button>
+                <button type="button" class="btn btn-sm tool-btn" data-tool="roi">📐 スロット検出範囲</button>
                 <button type="button" class="btn btn-sm tool-btn" data-tool="move">✋ 移動・リサイズ</button>
                 <button type="button" class="btn btn-sm tool-btn" data-tool="swap">🔁 台の入れ替え</button>
                 <button type="button" class="btn btn-sm tool-btn" data-tool="delete">🗑️ クリックで削除</button>
@@ -190,7 +226,7 @@
               </div>
 
               <p id="editorHintText" class="hint-text">
-                💡 【島・台を追加】画像上をドラッグして島（長方形・L字・コの字・1台）を配置できます。
+                💡 【島・台を追加】画像上をドラッグして島（長方形・L字・コの字・1台）を配置できます。自動検出前に「📐 スロット検出範囲」でスロットエリアだけ囲むと高精度に検出できます。
               </p>
             </div>
 
@@ -239,6 +275,11 @@
           <option value="single">1台のみ配置</option>
         </select>
       </label>
+      <label>みんレポ取得済み機種ブロックから自動入力（任意）
+        <select id="islandSeedBlock">
+          <option value="">-- 手動で台番・台数を指定 --</option>
+        </select>
+      </label>
       <label>開始台番
         <input type="number" id="islandStartUnit" value="1" min="1" />
       </label>
@@ -259,6 +300,45 @@
       <div class="form-actions">
         <button id="confirmIslandBtn" class="btn btn-primary btn-sm">配置する</button>
         <button id="cancelIslandBtn" class="btn btn-secondary btn-sm">キャンセル</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 4頂点クリック（円卓・変形島）配置モーダル -->
+  <div id="quadModal" class="modal hidden">
+    <div class="modal-content card">
+      <h3>🔵 4頂点（円卓・変形島）の配置</h3>
+      <p class="muted" style="margin:0; font-size:0.78rem;">※4点四角形グリッドは「左上→右上→右下→左下」の時計回り順で頂点指定してください。</p>
+      <label>配置タイプ
+        <select id="quadMode">
+          <option value="circle">円卓（楕円の外周に沿って配置）</option>
+          <option value="quad_grid">4点四角形（斜め・台形島グリッド）</option>
+        </select>
+      </label>
+      <label>みんレポ取得済み機種ブロックから自動入力（任意）
+        <select id="quadSeedBlock">
+          <option value="">-- 手動で台番・台数を指定 --</option>
+        </select>
+      </label>
+      <label>開始台番
+        <input type="number" id="quadStartUnit" value="1" min="1" />
+      </label>
+      <label id="quadCountWrap">台数（円卓の合計台数）
+        <input type="number" id="quadCount" value="10" min="2" max="60" />
+      </label>
+      <div id="quadGridWrap" class="slot-edit-grid hidden">
+        <label>列数 (横) <input type="number" id="quadCols" value="5" min="1" max="30" /></label>
+        <label>行数 (縦) <input type="number" id="quadRows" value="2" min="1" max="15" /></label>
+      </div>
+      <label>並び方向
+        <select id="quadDirection">
+          <option value="cw">時計回り / 左→右</option>
+          <option value="ccw">反時計回り / 右→左</option>
+        </select>
+      </label>
+      <div class="form-actions">
+        <button id="confirmQuadBtn" class="btn btn-primary btn-sm">配置する</button>
+        <button id="cancelQuadBtn" class="btn btn-secondary btn-sm">キャンセル</button>
       </div>
     </div>
   </div>

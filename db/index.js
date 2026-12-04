@@ -1,7 +1,7 @@
 const { Pool } = require('pg');
 const fs = require('node:fs');
 const path = require('node:path');
-const { parsePositiveInt } = require('../utils/urlValidator');
+const { parsePositiveInt, normalizeMinrepoUrl } = require('../utils/urlValidator');
 
 // ローカル開発用フォールバックファイル（DATABASE_URL未設定時のみ使用）
 const LOCAL_DB_PATH = path.join(__dirname, '..', 'local_db.json');
@@ -14,6 +14,7 @@ let localStore = {
     user_halls: [],
     hall_floor_maps: {},
     minrepo_daily_cache: {},
+    system_state: {},
     nextHallId: 1
 };
 
@@ -146,6 +147,14 @@ async function initDb() {
         );
     `);
 
+    await pool.query(`
+        CREATE TABLE IF NOT EXISTS system_state (
+            key TEXT PRIMARY KEY,
+            value_json JSONB NOT NULL DEFAULT '{}'::jsonb,
+            updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        );
+    `);
+
     console.log('[DB] テーブル初期化が完了しました。');
 }
 
@@ -252,7 +261,7 @@ async function getHallById(hallId, discordId) {
 
 async function addUserHall(discordId, hallName, minrepoUrl) {
     const cleanName = String(hallName).trim().slice(0, 80);
-    const cleanUrl = String(minrepoUrl).trim();
+    const cleanUrl = normalizeMinrepoUrl(minrepoUrl);
     if (!usePostgres) {
         const hall = {
             id: localStore.nextHallId++,
@@ -277,7 +286,7 @@ async function updateUserHall(hallId, discordId, hallName, minrepoUrl) {
     if (!idNum) return null;
 
     const cleanName = String(hallName).trim().slice(0, 80);
-    const cleanUrl = String(minrepoUrl).trim();
+    const cleanUrl = normalizeMinrepoUrl(minrepoUrl);
     if (!usePostgres) {
         const hall = localStore.user_halls.find(h => h.id === idNum && h.discord_id === discordId);
         if (!hall) return null;
@@ -369,22 +378,24 @@ async function saveFloorMap(hallId, { image_data, image_width, image_height, slo
 // ---------------- みんレポ日別キャッシュ ----------------
 
 async function getDailyCache(hallUrl, targetDate) {
-    const key = `${hallUrl}__${targetDate}`;
+    const normUrl = normalizeMinrepoUrl(hallUrl);
+    const key = `${normUrl}__${targetDate}`;
     if (!usePostgres) {
-        return localStore.minrepo_daily_cache[key] || null;
+        return localStore.minrepo_daily_cache[key] || localStore.minrepo_daily_cache[`${hallUrl}__${targetDate}`] || null;
     }
     const { rows } = await pool.query(
-        'SELECT hall_url, target_date, article_url, units_json, fetched_at FROM minrepo_daily_cache WHERE hall_url = $1 AND target_date = $2',
-        [hallUrl, targetDate]
+        'SELECT hall_url, target_date, article_url, units_json, fetched_at FROM minrepo_daily_cache WHERE (hall_url = $1 OR hall_url = $2) AND target_date = $3 LIMIT 1',
+        [normUrl, hallUrl, targetDate]
     );
     return rows[0] || null;
 }
 
 async function saveDailyCache(hallUrl, targetDate, articleUrl, unitsJson) {
-    const key = `${hallUrl}__${targetDate}`;
+    const normUrl = normalizeMinrepoUrl(hallUrl);
+    const key = `${normUrl}__${targetDate}`;
     if (!usePostgres) {
         localStore.minrepo_daily_cache[key] = {
-            hall_url: hallUrl,
+            hall_url: normUrl,
             target_date: targetDate,
             article_url: articleUrl,
             units_json: unitsJson,
@@ -401,22 +412,119 @@ async function saveDailyCache(hallUrl, targetDate, articleUrl, unitsJson) {
             article_url = EXCLUDED.article_url,
             units_json = EXCLUDED.units_json,
             fetched_at = NOW()
-    `, [hallUrl, targetDate, articleUrl, JSON.stringify(unitsJson)]);
+    `, [normUrl, targetDate, articleUrl, JSON.stringify(unitsJson)]);
 }
 
 async function getCachedDates(hallUrl) {
+    const normUrl = normalizeMinrepoUrl(hallUrl);
     if (!usePostgres) {
-        return Object.values(localStore.minrepo_daily_cache)
-            .filter(c => c.hall_url === hallUrl)
-            .map(c => c.target_date)
-            .sort()
-            .reverse();
+        const set = new Set(
+            Object.values(localStore.minrepo_daily_cache)
+                .filter(c => normalizeMinrepoUrl(c.hall_url) === normUrl)
+                .map(c => c.target_date)
+        );
+        return Array.from(set).sort().reverse();
     }
     const { rows } = await pool.query(
-        'SELECT target_date FROM minrepo_daily_cache WHERE hall_url = $1 ORDER BY target_date DESC',
-        [hallUrl]
+        'SELECT DISTINCT target_date FROM minrepo_daily_cache WHERE hall_url = $1 OR hall_url = $2 ORDER BY target_date DESC',
+        [normUrl, hallUrl]
     );
     return rows.map(r => r.target_date);
+}
+
+// ---------------- システム永続状態（スケジューラ最終実行日など） ----------------
+
+async function getSystemState(key) {
+    if (!usePostgres) {
+        return localStore.system_state?.[key] || null;
+    }
+    const { rows } = await pool.query('SELECT value_json FROM system_state WHERE key = $1', [key]);
+    return rows[0]?.value_json || null;
+}
+
+async function setSystemState(key, valueObj) {
+    if (!usePostgres) {
+        if (!localStore.system_state) localStore.system_state = {};
+        localStore.system_state[key] = valueObj;
+        saveLocalStore();
+        return;
+    }
+    await pool.query(`
+        INSERT INTO system_state (key, value_json, updated_at)
+        VALUES ($1, $2::jsonb, NOW())
+        ON CONFLICT (key)
+        DO UPDATE SET value_json = EXCLUDED.value_json, updated_at = NOW()
+    `, [key, JSON.stringify(valueObj)]);
+}
+
+/**
+ * 全メンバーが登録している活動ホール一覧を取得する（登録ユーザー名・アバター・最新キャッシュ日付き）
+ */
+async function getAllSharedHalls() {
+    if (!usePostgres) {
+        return localStore.user_halls.map(h => {
+            const owner = localStore.users[h.discord_id];
+            const normHallUrl = normalizeMinrepoUrl(h.minrepo_url);
+            const dates = Object.values(localStore.minrepo_daily_cache)
+                .filter(c => normalizeMinrepoUrl(c.hall_url) === normHallUrl)
+                .map(c => c.target_date)
+                .sort()
+                .reverse();
+            return {
+                ...h,
+                owner_name: owner?.username || 'メンバー',
+                owner_avatar: owner?.avatar || null,
+                latest_cached_date: dates[0] || null,
+                has_floor_map: Boolean(localStore.hall_floor_maps[h.id]?.slots_json?.length)
+            };
+        }).sort((a, b) => b.id - a.id).slice(0, 100);
+    }
+
+    const { rows } = await pool.query(`
+        SELECT
+            h.id,
+            h.discord_id,
+            h.hall_name,
+            h.minrepo_url,
+            h.created_at,
+            COALESCE(u.username, 'メンバー') AS owner_name,
+            u.avatar AS owner_avatar,
+            (SELECT MAX(c.target_date) FROM minrepo_daily_cache c WHERE RTRIM(c.hall_url, '/') = RTRIM(h.minrepo_url, '/')) AS latest_cached_date,
+            EXISTS(
+                SELECT 1 FROM hall_floor_maps f
+                WHERE f.hall_id = h.id AND jsonb_array_length(f.slots_json) > 0
+            ) AS has_floor_map
+        FROM user_halls h
+        LEFT JOIN users u ON u.discord_id = h.discord_id
+        ORDER BY h.id DESC
+        LIMIT 100
+    `);
+    return rows;
+}
+
+/**
+ * 全ユーザーが登録しているユニークなホールURL一覧を取得する（毎日8:00自動取得用）
+ */
+async function getAllDistinctHallUrls() {
+    if (!usePostgres) {
+        const map = new Map();
+        for (const h of localStore.user_halls) {
+            const norm = normalizeMinrepoUrl(h.minrepo_url);
+            if (norm && !map.has(norm)) {
+                map.set(norm, h.hall_name);
+            }
+        }
+        return Array.from(map.entries()).map(([minrepo_url, hall_name]) => ({ minrepo_url, hall_name }));
+    }
+    const { rows } = await pool.query('SELECT id, minrepo_url, hall_name FROM user_halls ORDER BY id ASC');
+    const map = new Map();
+    for (const r of rows) {
+        const norm = normalizeMinrepoUrl(r.minrepo_url);
+        if (norm && !map.has(norm)) {
+            map.set(norm, r.hall_name);
+        }
+    }
+    return Array.from(map.entries()).map(([minrepo_url, hall_name]) => ({ minrepo_url, hall_name }));
 }
 
 module.exports = {
@@ -427,6 +535,7 @@ module.exports = {
     upsertUser,
     getUser,
     getUserHalls,
+    getAllSharedHalls,
     getHallById,
     addUserHall,
     updateUserHall,
@@ -435,5 +544,8 @@ module.exports = {
     saveFloorMap,
     getDailyCache,
     saveDailyCache,
-    getCachedDates
+    getCachedDates,
+    getAllDistinctHallUrls,
+    getSystemState,
+    setSystemState
 };
