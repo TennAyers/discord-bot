@@ -35,7 +35,7 @@ function seqFrom(start, count, skip49) {
   return out;
 }
 const isTouch = () => window.matchMedia("(pointer: coarse)").matches;
-const isNarrow = () => window.matchMedia("(max-width: 760px)").matches;
+const isNarrow = () => window.matchMedia("(max-width: 760px), (max-height: 500px) and (pointer: coarse)").matches;
 
 /* ---------- サーバーとのやりとり ---------- */
 async function http(url, options = {}) {
@@ -64,7 +64,7 @@ function toast(msg) {
 }
 
 /* ---------- ダイアログ（入力欄つき） ---------- */
-function dialog({ title, body = "", fields = [], ok = "OK", cancel = "キャンセル", danger = false }) {
+function dialog({ title, body = "", fields = [], ok = "OK", cancel = "キャンセル", alt = null, danger = false }) {
   return new Promise(resolve => {
     const modal = $("#fmModal");
     $("#dlgTitle").textContent = title;
@@ -91,10 +91,13 @@ function dialog({ title, body = "", fields = [], ok = "OK", cancel = "キャン�
     $("#dlgOk").classList.toggle("danger", danger);
     $("#dlgCancel").textContent = cancel || "";
     $("#dlgCancel").hidden = cancel === null;
+    $("#dlgAlt").textContent = alt || "";
+    $("#dlgAlt").hidden = !alt;
     modal.hidden = false;
     const first = b.querySelector("input:not([type=checkbox])");
     if (!isTouch()) setTimeout(() => (first || $("#dlgOk")).focus(), 30);
-    const done = val => { modal.hidden = true; $("#fmDialog").onsubmit = null; $("#dlgCancel").onclick = null; resolve(val); };
+    const done = val => { modal.hidden = true; $("#fmDialog").onsubmit = null; $("#dlgCancel").onclick = null; $("#dlgAlt").onclick = null; resolve(val); };
+    $("#dlgAlt").onclick = () => done("alt");
     $("#fmDialog").onsubmit = e => {
       e.preventDefault();
       const out = {};
@@ -106,10 +109,68 @@ function dialog({ title, body = "", fields = [], ok = "OK", cancel = "キャン�
       done(out);
     };
     $("#dlgCancel").onclick = () => done(null);
-    modal.onkeydown = e => { if (e.key === "Escape") done(null); };
+    // Esc はダイアログを閉じるだけ（全画面の解除などには伝えない）
+    modal.onkeydown = e => { if (e.key === "Escape") { e.stopPropagation(); done(null); } };
   });
 }
 const confirmBox = (title, body, ok = "OK", danger = false) => dialog({ title, body, ok, danger }).then(v => v !== null);
+
+/* ---------- 読み込んだファイルの配置を、安全な形（数値と短い文字だけ）にそろえる ---------- */
+const numOr = (v, d = 0) => (v !== null && v !== "" && Number.isFinite(+v) ? +v : d);
+const validNum = v => /^\d{1,6}$/.test(String(v ?? "").trim());
+function cleanShape(s) {
+  if (!s || typeof s !== "object") return null;
+  if (s.t === "rect") return { t: "rect", x: numOr(s.x), y: numOr(s.y), w: Math.max(1, numOr(s.w, 1)), h: Math.max(1, numOr(s.h, 1)) };
+  if (s.t === "arc") {
+    const a = v => (v == null || !Number.isFinite(+v) ? null : +v);
+    return { t: "arc", cx: numOr(s.cx), cy: numOr(s.cy), r0: Math.max(0, numOr(s.r0)), r1: Math.max(1, numOr(s.r1, 1)), a0: a(s.a0), a1: a(s.a1) };
+  }
+  return null;
+}
+function cleanCell(c) {
+  if (!c || typeof c !== "object") return null;
+  const x = numOr(c.x, NaN), y = numOr(c.y, NaN);
+  if (!Number.isFinite(x) || !Number.isFinite(y) || Math.abs(x) > 5000 || Math.abs(y) > 5000) return null;
+  if (c.blank) return { blank: c.blank === "空き" ? "空き" : "柱", x, y };
+  return validNum(c.num) ? { num: +c.num, x, y } : null;
+}
+function cleanFloor(f, i) {
+  const list = (v, max) => (Array.isArray(v) ? v.slice(0, max) : []);
+  return {
+    id: String(f && f.id || "").replace(/[^\w-]/g, "").slice(0, 40) || `f${i + 1}`,
+    name: String(f && f.name || "").trim().slice(0, 20) || `${i + 1}F`,
+    cells: list(f && f.cells, 4000).map(cleanCell).filter(Boolean),
+    labels: list(f && f.labels, 300).map(l => ({ text: String(l && l.text || "").trim().slice(0, 40), x: numOr(l && l.x), y: numOr(l && l.y) })).filter(l => l.text),
+    shapes: list(f && f.shapes, 800).map(cleanShape).filter(Boolean),
+  };
+}
+
+/* ---------- みんレポのデータから島を作る：番号が続いている台を1つの島に（長い列は機種の切れ目で20台前後に分ける） ---------- */
+function groupIslands(nums, modelOf) {
+  const runs = [];
+  let cur = null;
+  for (const n of nums) {
+    // 4・9 を飛ばすホールもあるので、3つまでの飛びは同じ並びとみなす
+    if (cur && n - cur[cur.length - 1] <= 3) cur.push(n);
+    else { cur = [n]; runs.push(cur); }
+  }
+  const out = [];
+  for (const run of runs) {
+    let rest = run;
+    while (rest.length > 26) {
+      // 20台目の前後で機種が変わるところを探して切る
+      let cut = 20;
+      for (let d = 0; d <= 6; d++) {
+        if (modelOf(rest[20 + d - 1]) !== modelOf(rest[20 + d])) { cut = 20 + d; break; }
+        if (modelOf(rest[20 - d - 1]) !== modelOf(rest[20 - d])) { cut = 20 - d; break; }
+      }
+      out.push(rest.slice(0, cut));
+      rest = rest.slice(cut);
+    }
+    out.push(rest);
+  }
+  return out;
+}
 
 /* ---------- 画像を小さくして data URL にする ---------- */
 function readImageFile(file, maxSide = 3000) {
@@ -173,6 +234,10 @@ const Floor = {
     this.init();
     const seq = ++this.loadSeq;
     this.hall = hall; this.hallId = hall.id;
+    // 読み込みが終わるまでは、前のホールの「配置を編集」を出さない
+    this.isOwner = false;
+    $("#editToggle").hidden = true;
+    this.pendingImages = {}; this.rev = 0; this.baseDoc = null; this.baseImages = {};
     this.doc = null; this.layout = { cells: [], labels: [], shapes: [], background: null };
     this.day = {}; this.dates = []; this.date = null; this.analyzed = {}; this.totals = {};
     this.dirty = false; this.undoStack = []; this.sel.clear(); this.hilite = null; this.focusNum = null;
@@ -203,13 +268,38 @@ const Floor = {
     this.useFloor(0, false);
     // 島の形が無い配置（以前の画面の台枠から変換したものなど）は、台の並びから作っておく
     for (const fl of this.doc.floors) if (fl.cells.length && !(fl.shapes && fl.shapes.length)) fl.shapes = shapesFromCells(fl.cells, this.CW, this.CH);
+    this.markBase();
     await this.loadDay();
     if (seq !== this.loadSeq) return;
     this.fit(this.pref("zoom", this.defaultZoom()));
     if (this.source === "old" && this.isOwner) toast("以前の画面で作った台枠を変換して表示しています。「配置を編集」で整えて保存してください");
     if (this.source === "empty" && this.isOwner && Object.keys(this.day).length) this.renderEmpty();
   },
-  defaultZoom() { return isNarrow() ? 0.9 : 1.1; },
+  defaultZoom() { return isNarrow() ? 1.05 : 1.1; },
+  /* 「保存せずに終える」で戻す先（最後に読み込んだ・保存した配置） */
+  markBase() {
+    this.baseDoc = JSON.stringify(this.doc.floors);
+    this.baseImages = { ...this.images };
+  },
+  revertEdit() {
+    if (!this.baseDoc) return;
+    this.doc.floors = JSON.parse(this.baseDoc);
+    this.images = { ...this.baseImages };
+    this.pendingImages = {};
+    this.dirty = false;
+    this.useFloor(Math.min(this.floorIdx, this.doc.floors.length - 1), false);
+    this.render();
+  },
+  async toggleEdit() {
+    if (!this.edit) return this.setEdit(true);
+    if (this.dirty) {
+      const v = await dialog({ title: "編集を終える", body: "保存していない変更があります。", ok: "保存して終える", alt: "保存せずに終える", cancel: "編集を続ける" });
+      if (v === null) return;
+      if (v === "alt") this.revertEdit();
+      else { await this.save(); if (this.dirty) return; }
+    }
+    this.setEdit(false);
+  },
 
   status(msg) { const s = $("#fmStatus"); s.textContent = msg || ""; s.hidden = !msg; },
 
@@ -754,8 +844,9 @@ const Floor = {
       { name: "k", type: "radio", value: c.blank, options: [["柱", "柱"], ["空き", "使えない台・空き"], ["num", "台に戻す"]] },
       { name: "n", label: "台に戻すときの台番号", type: "number", value: "" }] });
     if (!v) return;
+    if (v.k === "num" && !validNum(v.n)) return toast("台番号を 0〜999999 の整数で入れてください");
     this.snapshot();
-    if (v.k === "num") { if (v.n === "") return toast("台番号を入れてください"); this.layout.cells[i] = { num: +v.n, x: c.x, y: c.y }; }
+    if (v.k === "num") this.layout.cells[i] = { num: +v.n, x: c.x, y: c.y };
     else c.blank = v.k;
     this.changed();
   },
@@ -796,6 +887,13 @@ const Floor = {
         <div><dt>平均差枚</dt><dd class="${cls(avg)}">${fmtDiff(avg)}</dd></div>
         <div><dt>プラスの台</dt><dd>${plus}<small> / ${ds.length}</small></dd></div>
         ${chg ? `<div><dt>入替</dt><dd class="chgd">${chg}台</dd></div>` : ""}`;
+      // データはあるのにマップに無い台（増台・番号違いなど）
+      const placed = new Set(this.allCells().filter(c => !c.blank).map(c => c.num));
+      const miss = this.layout.cells.length ? Object.keys(this.day).map(Number).filter(n => !placed.has(n)) : [];
+      if (miss.length) {
+        dl.insertAdjacentHTML("beforeend", `<div><dt>マップにない台</dt><dd><button type="button" class="linkbtn" id="missBtn">${miss.length}台</button></dd></div>`);
+        $("#missBtn").onclick = () => this.showMissing(miss.sort((a, b) => a - b));
+      }
     }
     const note = $("#hlNote");
     if (note) {
@@ -809,6 +907,16 @@ const Floor = {
     }
   },
 
+  async showMissing(miss) {
+    const list = miss.slice(0, 40).map(n => `${n}　${esc(shortName(this.day[n] && this.day[n].m))}　${fmtDiff(this.day[n] && this.day[n].d)}`).join("<br>");
+    const more = miss.length > 40 ? `<br>ほか${miss.length - 40}台` : "";
+    const v = await dialog({
+      title: `マップにない台（${miss.length}台）`,
+      body: `この日のデータはあるのに、配置に無い台です。<br><span class="muted">${list}${more}</span>`,
+      ok: this.isOwner ? "配置の下に追加する" : "閉じる", cancel: this.isOwner ? "閉じる" : null,
+    });
+    if (v && this.isOwner) { if (!this.edit) this.setEdit(true); this.addUnplaced(); }
+  },
   renderEmpty(errorHtml) {
     const e = $("#floorEmpty");
     if (!e) return;
@@ -844,14 +952,28 @@ const Floor = {
     for (const c of cs) { x0 = Math.min(x0, c.x); y0 = Math.min(y0, c.y); x1 = Math.max(x1, c.x + 1); y1 = Math.max(y1, c.y + 1); }
     return { x0: x0 * this.CW, y0: y0 * this.CH, x1: x1 * this.CW, y1: y1 * this.CH };
   },
+  /* 編集中は左の「配置の編集」パネルの分だけ、マップの見える場所が狭い（パソコン） */
+  leftInset() {
+    if (!this.edit || isNarrow()) return 0;
+    const t = $("#editTools");
+    return t && !t.hidden && !t.classList.contains("collapsed") ? t.getBoundingClientRect().width + 12 : 0;
+  },
+  fitK() {
+    const b = this.bounds();
+    const r = this.svg.getBoundingClientRect();
+    if (!b || !r.width) return 1;
+    const pad = isNarrow() ? 16 : 40;
+    return Math.min((r.width - this.leftInset() - pad * 2) / (b.x1 - b.x0), (r.height - pad * 2) / (b.y1 - b.y0));
+  },
   fit(minK = 0) {
     const b = this.bounds();
-    if (!b) { this.k = 1; this.tx = 24; this.ty = 24; this.applyTransform(); return; }
+    if (!b) { this.k = 1; this.tx = 24 + this.leftInset(); this.ty = 24; this.applyTransform(); return; }
     const r = this.svg.getBoundingClientRect();
     if (!r.width || !r.height) { this.pendingFit = minK; return; }
     this.pendingFit = null;
     const pad = isNarrow() ? 16 : 40;
-    const fitK = Math.min((r.width - pad * 2) / (b.x1 - b.x0), (r.height - pad * 2) / (b.y1 - b.y0));
+    const left = this.leftInset();
+    const fitK = this.fitK();
     this.k = Math.min(Math.max(Math.max(fitK, minK), 0.15), 4);
     if (this.k > fitK) {
       // 全体が入らない倍率のときは、左上の角にいちばん近い台から表示する
@@ -860,10 +982,10 @@ const Floor = {
         const d = Math.hypot(c.x * this.CW - b.x0, c.y * this.CH - b.y0);
         if (d < bd) { bd = d; best = c; }
       }
-      this.tx = pad - best.x * this.CW * this.k;
+      this.tx = pad + left - best.x * this.CW * this.k;
       this.ty = pad - best.y * this.CH * this.k;
     } else {
-      this.tx = (r.width - (b.x1 - b.x0) * this.k) / 2 - b.x0 * this.k;
+      this.tx = left + (r.width - left - (b.x1 - b.x0) * this.k) / 2 - b.x0 * this.k;
       this.ty = (r.height - (b.y1 - b.y0) * this.k) / 2 - b.y0 * this.k;
     }
     this.applyTransform();
@@ -903,7 +1025,8 @@ const Floor = {
     const meta = [];
     if (rec) {
       meta.push(`<dt>回転数</dt><dd>${fmtNum(rec.g)} G</dd>`, `<dt>出率</dt><dd>${esc(rec.r || "-")}</dd>`);
-      if (rec.bb != null || rec.rb != null) {
+      // AT機など、ボーナスの回数が無い台は BB・RB を出さない
+      if ((rec.bb != null || rec.rb != null) && (rec.bb || rec.rb)) {
         const prob = n => (n && rec.g ? ` <small>1/${Math.round(rec.g / n)}</small>` : "");
         meta.push(`<dt>BB</dt><dd>${fmtNum(rec.bb)}${prob(rec.bb)}</dd>`, `<dt>RB</dt><dd>${fmtNum(rec.rb)}${prob(rec.rb)}</dd>`);
         if (rec.bb != null && rec.rb != null) meta.push(`<dt>合算</dt><dd>${prob(rec.bb + rec.rb) ? prob(rec.bb + rec.rb).replace(/<\/?small>/g, "") : "-"}</dd>`);
@@ -915,6 +1038,7 @@ const Floor = {
     $("#dAnalysis").innerHTML = "";
     $("#dHist").innerHTML = `<span class="muted">読み込み中…</span>`;
     this.render();
+    requestAnimationFrame(() => this.revealCell(num));
     const hallId = this.hallId, date = this.date;
     if (rec && date) this.loadAnalysis(num, hallId, date);
     if (!date) { $("#dHist").innerHTML = `<span class="muted">データがありません</span>`; return; }
@@ -933,6 +1057,37 @@ const Floor = {
       if (older && older.m && h.m && older.m !== h.m) rows.push(`<div class="hrow"><span class="hm">↑ ここで入替（${esc(shortName(older.m))} → ${esc(shortName(h.m))}）</span></div>`);
     });
     $("#dHist").innerHTML = rows.join("") || `<span class="muted">データがありません</span>`;
+    // 中身が入ってパネルが大きくなったので、もう一度台が隠れていないか確かめる
+    requestAnimationFrame(() => this.revealCell(num));
+  },
+  /* 詳細パネルに隠れないよう、選んだ台が見える位置までマップを動かす */
+  revealCell(num) {
+    const c = this.layout.cells.find(x => !x.blank && x.num === num);
+    const panel = $("#detail");
+    if (!c || !panel || panel.hidden) return;
+    const r = this.svg.getBoundingClientRect(), p = panel.getBoundingClientRect();
+    const x0 = r.left + this.tx + c.x * this.CW * this.k, x1 = x0 + this.CW * this.k;
+    const y0 = r.top + this.ty + c.y * this.CH * this.k, y1 = y0 + this.CH * this.k;
+    const m = 12;
+    let dx = 0, dy = 0;
+    if (p.top > r.top + 40 && p.width >= r.width - 4) {
+      // 下から出るパネル（スマホ）：パネルより上に見えるように
+      const bottom = Math.min(p.top, r.bottom) - m, top = r.top + m;
+      if (y1 > bottom) dy = bottom - y1;
+      if (y0 + dy < top) dy = top - y0;
+    } else {
+      // 右側のパネル（パソコン）：パネルより左に見えるように
+      const right = Math.min(p.left, r.right) - m, left = r.left + m;
+      if (x1 > right) dx = right - x1;
+      if (x0 + dx < left) dx = left - x0;
+      if (y1 > r.bottom - m) dy = r.bottom - m - y1;
+      if (y0 + dy < r.top + m) dy = r.top + m - y0;
+    }
+    if (!dx && !dy) return;
+    this.tx += dx; this.ty += dy;
+    this.world.style.transition = "transform .2s";
+    this.applyTransform();
+    setTimeout(() => { this.world.style.transition = ""; }, 250);
   },
   /* ジャグラー・ハナハナなどは、小役の逆算と設定の推定も出す */
   async loadAnalysis(num, hallId, date) {
@@ -961,7 +1116,9 @@ const Floor = {
         const p = Number(d.probability) || 0;
         return `<div class="srow"><span>設定${esc(d.setting)}</span><span class="sbar"><i style="width:${Math.min(100, p)}%"></i></span><span class="sv">${p}%</span></div>`;
       }).join("");
-      out.push(`<div class="d-box">⭐ <b>推定設定 ${esc(se.estimatedSetting)}</b>（${Number(se.topProbability)}%・${se.settingLevels.length}段階）<div class="sdist">${dist}</div></div>`);
+      const g = Number(u.games ?? (this.day[num] && this.day[num].g)) || 0;
+      const few = g && g < 4000 ? `<div class="d-warn">回転数が少ない（${g.toLocaleString("ja-JP")}G）ので、あまりあてになりません</div>` : "";
+      out.push(`<div class="d-box">⭐ <b>推定設定 ${esc(se.estimatedSetting)}</b>（${Number(se.topProbability)}%・${(se.settingLevels || []).length}段階）${few}<div class="sdist">${dist}</div></div>`);
     }
     $("#dAnalysis").innerHTML = out.join("");
   },
@@ -1015,11 +1172,14 @@ const Floor = {
     this.renderFloorTabs();
     this.render();
   },
-  snapshot() {
-    this.undoStack.push(JSON.stringify({ cells: this.layout.cells, labels: this.layout.labels, background: this.layout.background, shapes: this.layout.shapes || [] }));
+  snapState() {
+    return JSON.stringify({ cells: this.layout.cells, labels: this.layout.labels, background: this.layout.background, shapes: this.layout.shapes || [] });
+  },
+  snapshot(state) {
+    this.undoStack.push(state || this.snapState());
     if (this.undoStack.length > 60) this.undoStack.shift();
   },
-  changed() { this.dirty = true; this.render(); },
+  changed() { this.dirty = true; this.rev = (this.rev || 0) + 1; this.render(); },
   undo() {
     const s = this.undoStack.pop();
     if (!s) return toast("元に戻せる操作はありません");
@@ -1067,20 +1227,39 @@ const Floor = {
       return { num, x: +(cx + r * Math.cos(a) / this.CW - 0.5).toFixed(3), y: +(cy + r * Math.sin(a) / this.CH - 0.5).toFixed(3) };
     });
   },
+  /* 4・9 を飛ばすか：このホールのデータに 4・9 を含む番号があれば飛ばさない */
+  skips49() {
+    const nums = Object.keys(this.day).length ? Object.keys(this.day) : this.allCells().filter(c => !c.blank).map(c => String(c.num));
+    return nums.length ? !nums.some(n => /[49]/.test(n)) : false;
+  },
+  /* 今の配置の下の空いている場所（マス単位） */
+  freeSpot() {
+    const cs = this.layout.cells;
+    if (!cs.length) return this.viewCenterGrid();
+    return { x: Math.floor(Math.min(...cs.map(c => c.x))), y: Math.ceil(Math.max(...cs.map(c => c.y))) + 2 };
+  },
   async addIsland(at) {
+    const placed = this.allCells().filter(c => !c.blank).map(c => c.num);
+    const next = placed.length ? Math.max(...placed) + 1 : 1;
     const v = await dialog({
       title: "島・円卓を追加", ok: "追加", fields: [
-        { name: "start", label: "最初の台番号", type: "number", value: 1, min: 0 },
+        { name: "start", label: "最初の台番号", type: "number", value: next, min: 0 },
         { name: "count", label: "台数", type: "number", value: 20, min: 1 },
         { name: "shape", type: "radio", value: "2", options: [["2", "背中合わせ2列"], ["1", "1列"], ["0", "円卓"]] },
         { name: "vertical", type: "checkbox", label: "縦向きに並べる", value: false },
         { name: "uturn", type: "checkbox", label: "2列目は折り返して逆順（U字）", value: true },
-        { name: "skip", type: "checkbox", label: "4・9 を含む番号を飛ばす", value: true },
+        { name: "skip", type: "checkbox", label: "4・9 を含む番号を飛ばす", value: this.skips49() },
       ],
     });
     if (!v) return;
-    const nums = seqFrom(+v.start, Math.max(1, Math.min(200, +v.count)), v.skip);
-    const p = at || this.viewCenterGrid();
+    if (!validNum(v.start)) return toast("最初の台番号は 0〜999999 の整数で入れてください");
+    const nums = seqFrom(+v.start, Math.max(1, Math.min(200, Math.floor(+v.count) || 1)), v.skip);
+    const warn = [];
+    if (nums[0] !== +v.start) warn.push(`${v.start} は 4・9 を含むので、${nums[0]} から振ります。`);
+    const dup = nums.filter(n => placed.includes(n));
+    if (dup.length) warn.push(`${dup.slice(0, 5).join("・")}${dup.length > 5 ? ` ほか${dup.length - 5}台` : ""} はもう配置にあります（同じ番号が2つになります）。`);
+    if (warn.length && !(await confirmBox("島・円卓を追加", warn.map(esc).join("<br>") + "<br>このまま追加しますか？", "追加する"))) return;
+    const p = at || this.freeSpot();
     let cells;
     if (v.shape === "0") {
       const r = Math.max(nums.length * this.CW * 1.15 / (2 * Math.PI), this.CW);
@@ -1110,15 +1289,8 @@ const Floor = {
     const nums = Object.keys(this.day).map(Number).sort((a, b) => a - b);
     if (!nums.length) return toast("この日のデータがありません。データのある日を選んでください");
     if (this.layout.cells.length && !(await confirmBox("データから自動で並べる", `今の配置（${this.layout.cells.length}台）を消して、機種ごとの島に並べ直しますか？（保存するまでは元に戻せます）`, "並べ直す", true))) return;
-    const blocks = [];
-    let cur = null;
-    for (const n of nums) {
-      const m = this.day[n].m;
-      const gap = cur ? seqFrom(cur.last + 1, 10, true).indexOf(n) : -1;
-      if (cur && cur.m === m && gap >= 0 && gap <= 2) { cur.nums.push(n); cur.last = n; }
-      else { cur = { m, nums: [n], last: n }; blocks.push(cur); }
-    }
-    const maxW = isNarrow() ? 14 : 30;
+    const blocks = groupIslands(nums, n => this.day[n] && this.day[n].m).map(list => ({ nums: list }));
+    const maxW = isNarrow() ? 22 : 34;
     const cells = [], labels = [];
     let x = 0, y = 0, rowH = 0;
     for (const b of blocks) {
@@ -1152,6 +1324,7 @@ const Floor = {
     if (c.blank) return this.editBlank(i);
     const v = await dialog({ title: "台番号を変更", ok: "変更", fields: [{ name: "n", label: "台番号", type: "number", value: c.num }] });
     if (!v || v.n === "") return;
+    if (!validNum(v.n)) return toast("台番号は 0〜999999 の整数で入れてください");
     this.snapshot();
     c.num = +v.n;
     this.changed();
@@ -1160,6 +1333,7 @@ const Floor = {
     if (!this.sel.size) return toast("先に台を選んでください");
     const v = await dialog({ title: "番号をずらす", body: `選んだ${this.sel.size}台の番号に足す数（マイナスも可）`, ok: "ずらす", fields: [{ name: "n", label: "足す数", type: "number", value: 1 }] });
     if (!v || !+v.n) return;
+    if (!/^-?\d{1,6}$/.test(String(v.n).trim())) return toast("足す数は整数で入れてください");
     this.snapshot();
     for (const i of this.sel) if (!this.layout.cells[i].blank) this.layout.cells[i].num += +v.n;
     this.changed();
@@ -1174,6 +1348,7 @@ const Floor = {
                { name: "skip", type: "checkbox", label: "4・9 を含む番号を飛ばす", value: true }],
     });
     if (!v) return;
+    if (!validNum(v.n)) return toast("最初の番号は 0〜999999 の整数で入れてください");
     this.snapshot();
     const nums = seqFrom(+v.n, idx.length, v.skip);
     idx.forEach((i, k) => this.layout.cells[i].num = nums[k]);
@@ -1190,42 +1365,74 @@ const Floor = {
   },
   async save() {
     if (!this.isOwner || !this.doc) return;
+    if (this.saving) return;
     const btn = $("#saveBtn");
     btn.disabled = true;
+    this.saving = true;
+    const hallId = this.hallId, seq = this.loadSeq, rev = this.rev;
     try {
       // 画面だけで使う値は送らない
       const doc = { floors: this.doc.floors.map(f => ({ id: f.id, name: f.name, cells: f.cells, labels: f.labels || [], shapes: f.shapes || [], background: f.background || null })) };
-      await api.save(this.hallId, doc);
-      this.dirty = false;
+      const res = await api.save(hallId, doc);
+      if (seq !== this.loadSeq) return;
+      // サーバーがフロアの id を付け直したときは、それに合わせる
+      const saved = res && res.doc && Array.isArray(res.doc.floors) ? res.doc.floors : null;
+      if (saved && saved.length === this.doc.floors.length) {
+        saved.forEach((sf, i) => {
+          const f = this.doc.floors[i];
+          if (f.id === sf.id) return;
+          if (this.images[f.id]) { this.images[sf.id] = this.images[f.id]; delete this.images[f.id]; }
+          if (f.id in this.pendingImages) { this.pendingImages[sf.id] = this.pendingImages[f.id]; delete this.pendingImages[f.id]; }
+          f.id = sf.id;
+        });
+      }
+      // 背景画像の変更は、配置を保存したあとで送る（配置にあるフロアにだけ付けられるため）
+      for (const [fid, data] of Object.entries(this.pendingImages)) {
+        const f = this.doc.floors.find(x => x.id === fid);
+        const stale = !f || (data && !f.background) || (data === null && f.background && this.images[fid]);
+        if (!stale) await api.image(hallId, fid, data);
+        delete this.pendingImages[fid];
+      }
+      if (seq !== this.loadSeq) return;
+      if (this.rev === rev) this.dirty = false;
       this.source = "saved";
+      this.markBase();
       this.updateEditInfo();
       toast("配置を保存しました");
     } catch (err) {
       toast(`保存できませんでした：${err.message}`);
     } finally {
+      this.saving = false;
       btn.disabled = false;
     }
   },
   async resetLayout() {
+    const seq = this.loadSeq, layout = this.layout;
     const fresh = await api.load(this.hallId).catch(() => null);
+    if (seq !== this.loadSeq || layout !== this.layout) return;
     if (!fresh) return toast("読み込めませんでした");
     const saved = fresh.source === "saved";
     if (!(await confirmBox(saved ? "保存した配置に戻す" : "初期配置に戻す", `今の変更を消して、${saved ? "最後に保存した配置" : "初期配置"}に戻しますか？`, "戻す", true))) return;
-    const fl = fresh.doc.floors.find(f => f.id === this.layout.id) || fresh.doc.floors[0];
+    if (seq !== this.loadSeq || layout !== this.layout) return;
+    const fl = fresh.doc.floors.find(f => f.id === layout.id) || fresh.doc.floors[0];
     this.snapshot();
-    Object.assign(this.layout, { cells: fl.cells, labels: fl.labels || [], shapes: fl.shapes || [], background: fl.background });
-    if (fresh.images[fl.id]) { this.images[this.layout.id] = fresh.images[fl.id]; this.image = fresh.images[fl.id]; }
+    Object.assign(layout, { cells: fl.cells, labels: fl.labels || [], shapes: fl.shapes || [], background: fl.background });
+    delete this.pendingImages[layout.id];
+    if (fresh.images[fl.id]) { this.images[layout.id] = fresh.images[fl.id]; this.image = fresh.images[fl.id]; }
     this.sel.clear();
     this.changed();
     this.fit(this.pref("zoom", this.defaultZoom()));
   },
   async chooseBg(file) {
     if (!file) return;
+    const seq = this.loadSeq, layout = this.layout;
     try {
       toast("画像を読み込んでいます…");
       const info = await readImageFile(file);
-      await api.image(this.hallId, this.layout.id, info.url);
-      this.images[this.layout.id] = info;
+      if (seq !== this.loadSeq || layout !== this.layout) return;
+      // サーバーへは「保存」のときに送る（それまでは元に戻せる）
+      this.pendingImages[layout.id] = info.url;
+      this.images[layout.id] = info;
       this.snapshot();
       const old = this.layout.background || {};
       this.layout.background = { x: old.x || 0, y: old.y || 0, scale: old.src ? 1 : (old.scale || 1), alpha: old.alpha ?? 0.35, w: info.w, h: info.h };
@@ -1233,21 +1440,20 @@ const Floor = {
       $("#showBg").checked = true;
       $("#bgScale").value = Math.log2(this.layout.background.scale);
       this.changed();
-      toast("背景の画像を保存しました。「画像をドラッグで動かす」と「大きさ」で台に合わせてください");
+      toast("背景の画像を読み込みました。台に合わせて動かし、「保存」してください");
     } catch (err) {
-      toast(`画像を保存できませんでした：${err.message}`);
+      toast(`画像を読み込めませんでした：${err.message}`);
     }
   },
-  async clearBg() {
+  clearBg() {
     if (!this.layout.background) return;
     this.snapshot();
     this.layout.background = null;
+    // サーバーの画像は「保存」のときに消す。元に戻せるよう、画面の画像はそのまま持っておく
+    const img = this.images[this.layout.id];
+    if (img && !String(img.url).startsWith("/floor-presets/")) this.pendingImages[this.layout.id] = null;
     this.changed();
-    if (this.images[this.layout.id] && !String(this.images[this.layout.id].url).startsWith("/")) {
-      api.image(this.hallId, this.layout.id, null).catch(() => {});
-    }
-    delete this.images[this.layout.id];
-    this.image = null;
+    toast("背景の画像を外しました（保存するまでは元に戻せます）");
   },
   exportJson() {
     const doc = { floors: this.doc.floors.map(f => ({ id: f.id, name: f.name, cells: f.cells, labels: f.labels || [], shapes: f.shapes || [] })) };
@@ -1265,14 +1471,21 @@ const Floor = {
     const floors = Array.isArray(data.floors) ? data.floors : (Array.isArray(data.cells) ? [data] : null);
     if (!floors || !floors.length) return toast("台の配置が入っていないファイルです");
     if (!(await confirmBox("配置を読み込む", `ファイルの配置（${floors.length}フロア・${floors.reduce((t, f) => t + (f.cells || []).length, 0)}台）で、今の配置を置き換えますか？（保存するまでは元に戻せません）`, "読み込む", true))) return;
-    this.doc.floors = floors.map((f, i) => ({
-      id: String(f.id || `f${i + 1}`), name: String(f.name || `${i + 1}F`),
-      cells: (f.cells || []).map(c => c.blank ? { blank: c.blank, x: +c.x, y: +c.y } : { num: +c.num, x: +c.x, y: +c.y }).filter(c => c.blank || Number.isFinite(c.num)),
-      labels: f.labels || [], shapes: f.shapes && f.shapes.length ? f.shapes : null,
-      background: this.doc.floors[i] ? this.doc.floors[i].background : null,
-    }));
-    for (const fl of this.doc.floors) if (!fl.shapes) fl.shapes = shapesFromCells(fl.cells, this.CW, this.CH);
+    // ファイルの中身は数値と短い文字だけにそろえる（ほかの人からもらったファイルでも安全に）
+    const seen = new Set();
+    this.doc.floors = floors.slice(0, 10).map((f, i) => {
+      const fl = cleanFloor(f, i);
+      // 今あるフロアの id と背景はそのまま引き継ぐ
+      const old = this.doc.floors[i];
+      if (old) fl.id = old.id;
+      while (seen.has(fl.id)) fl.id = `${fl.id.slice(0, 34)}_${i + 1}`;
+      seen.add(fl.id);
+      fl.background = old ? old.background : null;
+      if (!fl.shapes.length) fl.shapes = shapesFromCells(fl.cells, this.CW, this.CH);
+      return fl;
+    });
     this.dirty = true;
+    this.rev = (this.rev || 0) + 1;
     this.useFloor(0);
     toast("配置を読み込みました。よければ保存してください");
   },
@@ -1312,7 +1525,7 @@ const Floor = {
     $("#prevDay").onclick = () => this.stepDate(-1);
     $("#nextDay").onclick = () => this.stepDate(1);
     $$("#showMode button").forEach(b => b.onclick = () => this.setMode(b.dataset.mode));
-    $("#editToggle").onclick = () => this.setEdit(!this.edit);
+    $("#editToggle").onclick = () => this.toggleEdit();
     $("#dateBtn").onclick = e => { e.stopPropagation(); this.openCal(); };
     $("#calPrev").onclick = e => { e.stopPropagation(); this.calMonth.setMonth(this.calMonth.getMonth() - 1); this.renderCal(); };
     $("#calNext").onclick = e => { e.stopPropagation(); this.calMonth.setMonth(this.calMonth.getMonth() + 1); this.renderCal(); };
@@ -1387,7 +1600,7 @@ const Floor = {
       if (!sliderSnap) { this.snapshot(); sliderSnap = true; }
       bg.scale = +(2 ** +$("#bgScale").value).toFixed(4);
       bg.alpha = +$("#bgAlpha").value;
-      this.dirty = true;
+      this.dirty = true; this.rev = (this.rev || 0) + 1;
       const img = $("#bgImg");
       if (img && this.image) {
         img.setAttribute("width", (this.image.w || bg.w) * bg.scale);
@@ -1437,15 +1650,13 @@ const Floor = {
         return;
       }
       if ($("#moveBg").checked && this.layout.background) {
-        this.snapshot();
-        this.drag = { mode: "bg", w, bx: this.layout.background.x || 0, by: this.layout.background.y || 0 };
+        this.drag = { mode: "bg", w, snap: this.snapState(), bx: this.layout.background.x || 0, by: this.layout.background.y || 0 };
         return;
       }
       if (this.editTool === "shape") {
         const hEl = e.target.closest(".shandle");
         if (hEl && this.shapeSel != null) {
-          this.snapshot();
-          this.drag = { mode: "shandle", h: hEl.dataset.h, orig: { ...this.layout.shapes[this.shapeSel] }, cells: this.cellsOfShape(this.shapeSel) };
+          this.drag = { mode: "shandle", snap: this.snapState(), h: hEl.dataset.h, orig: { ...this.layout.shapes[this.shapeSel] }, cells: this.cellsOfShape(this.shapeSel) };
           return;
         }
         const sEl = e.target.closest(".island");
@@ -1467,8 +1678,7 @@ const Floor = {
       }
       if (labelEl) {
         const i = +labelEl.dataset.l;
-        this.snapshot();
-        this.drag = { mode: "label", i, w, ox: this.layout.labels[i].x, oy: this.layout.labels[i].y, el: labelEl };
+        this.drag = { mode: "label", snap: this.snapState(), i, w, ox: this.layout.labels[i].x, oy: this.layout.labels[i].y, el: labelEl };
         return;
       }
       if (cellEl && e.altKey) { this.selectIsland(+cellEl.dataset.i); return; }
@@ -1573,7 +1783,7 @@ const Floor = {
       this.drag = null;
       svg.classList.remove("panning");
       if (!d) return;
-      if (e.type === "pointercancel") { this.render(); return; }
+      if (e.type === "pointercancel") { this.drag = d; this.cancelDrag(); return; }
       const w = this.toWorld(e);
       const q = v => Math.round(v * 4) / 4;
       if (d.mode === "pan") {
@@ -1622,6 +1832,8 @@ const Floor = {
           this.changed();
         } else this.render();
       } else if (d.mode === "shandle") {
+        if (!this.dragMoved(d)) { this.render(); return; }
+        this.snapshot(d.snap);
         if (this.autoFit() && d.cells.length) this.fitShape(this.shapeSel, d.cells);
         this.changed();
       } else if (d.mode === "newshape") {
@@ -1643,10 +1855,13 @@ const Floor = {
         });
         this.render();
       } else if (d.mode === "bg") {
-        this.changed();
+        if (this.dragMoved(d)) { this.snapshot(d.snap); this.changed(); } else this.render();
       } else if (d.mode === "label") {
         const lb = this.layout.labels[d.i];
-        lb.x = q(d.ox + (w.x - d.w.x) / this.CW); lb.y = q(d.oy + (w.y - d.w.y) / this.CH);
+        const nx = q(d.ox + (w.x - d.w.x) / this.CW), ny = q(d.oy + (w.y - d.w.y) / this.CH);
+        if (nx === lb.x && ny === lb.y) { this.render(); return; }
+        this.snapshot(d.snap);
+        lb.x = nx; lb.y = ny;
         this.changed();
       }
     };
@@ -1669,7 +1884,11 @@ const Floor = {
       this.showMenu(e, i);
     });
     svg.addEventListener("pointerleave", () => this.hideTip());
-    document.addEventListener("click", e => { if (!e.target.closest("#ctxmenu") && !e.target.closest("#selMenuBtn")) $("#ctxmenu").hidden = true; });
+    document.addEventListener("click", e => {
+      if (!e.target.closest("#ctxmenu") && !e.target.closest("#selMenuBtn")) $("#ctxmenu").hidden = true;
+      // 「表示」メニューは外をクリックしたら閉じる
+      $$(".fm details.mapopts[open]").forEach(dt => { if (!dt.contains(e.target)) dt.open = false; });
+    });
 
     document.addEventListener("keydown", e => {
       if (!this.visible() || !$("#fmModal").hidden) return;
@@ -1684,6 +1903,8 @@ const Floor = {
       if (this.edit && !e.ctrlKey && k === "h") { this.setEditTool(this.editTool === "pan" ? "select" : "pan"); return; }
       if (this.edit && !e.ctrlKey && k === "j") { this.setEditTool(this.editTool === "shape" ? "select" : "shape"); return; }
       if (e.key === "Escape") {
+        const openMenu = $(".fm details.mapopts[open]");
+        if (openMenu) { openMenu.open = false; return; }
         if (this.full) return this.toggleFull(false);
         this.pick = null; this.hilite = null; this.sel.clear(); this.shapeSel = null; this.closeDetail(); this.render(); return;
       }
@@ -1732,20 +1953,37 @@ const Floor = {
     this.drag = null;
     if (d && d.band) d.band.remove();
     this.svg.classList.remove("panning");
-    if (d && d.mode !== "pan") this.render();
+    if (!d || d.mode === "pan") return;
+    // 背景や島の形は動かしている途中で配置そのものが変わっているので、変わっていれば「変更あり」にする
+    if ((d.mode === "bg" || d.mode === "shandle") && this.dragMoved(d)) { this.snapshot(d.snap); this.changed(); }
+    else this.render();
+  },
+  dragMoved(d) {
+    if (d.mode === "bg") { const bg = this.layout.background; return !!bg && ((bg.x || 0) !== d.bx || (bg.y || 0) !== d.by); }
+    if (d.mode === "shandle") return JSON.stringify(this.layout.shapes[this.shapeSel]) !== JSON.stringify(d.orig);
+    return false;
   },
 
   /* タブを開いたとき・画面の大きさが変わったとき：マップが画面の下まで届く高さにする */
   onShow() {
     this.init();
     this.sizeToViewport();
+    // スマホではマップを画面いっぱいに使う（上へスクロールすればホール名などに戻れる）
+    if (isNarrow()) {
+      const root = $("#fmWrapRoot");
+      if (root) window.scrollTo({ top: root.getBoundingClientRect().top + window.scrollY - 4 });
+    }
     if (this.pendingFit != null) this.fit(this.pendingFit); else this.applyTransform();
   },
   sizeToViewport() {
     const root = $("#fmWrapRoot");
     if (!root || this.full) return;
-    const top = root.getBoundingClientRect().top + window.scrollY;
-    const h = Math.max(isNarrow() ? 440 : 560, window.innerHeight - Math.min(top, 220) - 12);
+    let h;
+    if (isNarrow()) h = Math.max(360, window.innerHeight - 8);
+    else {
+      const top = root.getBoundingClientRect().top + window.scrollY;
+      h = Math.max(560, window.innerHeight - Math.min(top, 220) - 12);
+    }
     root.style.height = h + "px";
   },
   toggleFull(on = !this.full) {
@@ -1756,7 +1994,16 @@ const Floor = {
     $("#fullBtn").setAttribute("aria-pressed", on);
     $("#fullBtn").title = on ? "全画面を終える（Esc）" : "全画面で表示";
     if (on) root.style.height = ""; else this.sizeToViewport();
-    requestAnimationFrame(() => this.applyTransform());
+    // 広さが変わるので、今見ている倍率のまま中心を合わせ直す（全体表示のときは全体に合わせ直す）
+    const r0 = this.svg.getBoundingClientRect();
+    const cx = (r0.width / 2 - this.tx) / this.k, cy = (r0.height / 2 - this.ty) / this.k;
+    const wasFit = this.k <= this.fitK() * 1.02;
+    requestAnimationFrame(() => {
+      if (wasFit) return this.fit();
+      const r = this.svg.getBoundingClientRect();
+      this.tx = r.width / 2 - cx * this.k; this.ty = r.height / 2 - cy * this.k;
+      this.applyTransform();
+    });
   },
 
   /* ---------------- フロア（1F・2F…） ---------------- */
@@ -1794,7 +2041,7 @@ const Floor = {
       fields: [{ name: "name", label: "フロアの名前", value: `${n + 1}F` }] });
     if (!v || !v.name.trim()) return;
     this.doc.floors.push({ id: "f" + Date.now().toString(36), name: v.name.trim().slice(0, 20), cells: [], labels: [], shapes: [], background: null });
-    this.dirty = true;
+    this.dirty = true; this.rev = (this.rev || 0) + 1;
     this.useFloor(n);
     if (!this.edit) this.setEdit(true);
   },
@@ -1804,7 +2051,7 @@ const Floor = {
     const v = await dialog({ title: "フロアの名前を変える", ok: "変更", fields: [{ name: "name", label: "フロアの名前", value: f.name }] });
     if (!v || !v.name.trim()) return;
     f.name = v.name.trim().slice(0, 20);
-    this.dirty = true;
+    this.dirty = true; this.rev = (this.rev || 0) + 1;
     this.renderFloorTabs();
     this.updateEditInfo();
   },
@@ -1813,7 +2060,7 @@ const Floor = {
     const f = this.layout;
     if (!(await confirmBox("フロアを削除", `「${esc(f.name)}」とその台の配置（${f.cells.length}台）を削除しますか？保存するまでは、ホールを開き直せば戻せます。`, "削除", true))) return;
     this.doc.floors.splice(this.floorIdx, 1);
-    this.dirty = true;
+    this.dirty = true; this.rev = (this.rev || 0) + 1;
     this.useFloor(Math.max(0, this.floorIdx - 1));
   },
 

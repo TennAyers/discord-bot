@@ -350,7 +350,7 @@ body.fm-noscroll { overflow: hidden; }
 }
 
 /* ---------- スマホ ---------- */
-@media (max-width: 760px) {
+@media (max-width: 760px), (max-height: 500px) and (pointer: coarse) {
   .fm { font-size: 15px; }
   #fmWrapRoot { border-radius: 10px; }
   .fm .floorbar { gap: 4px 10px; padding: 6px 8px 8px; }
@@ -358,7 +358,8 @@ body.fm-noscroll { overflow: hidden; }
   .fm .date-big { font-size: 30px; }
   .fm .step { width: 40px; height: 44px; }
   .fm .daystats { order: 2; padding-left: 10px; gap: 12px; }
-  .fm .daystats div:nth-child(n+3) { display: none; }
+  .fm .daystats div:nth-child(n+3) { display: block; }
+  .fm .daystats div:nth-child(n+4) { display: none; }
   .fm .daystats dd { font-size: 17px; }
   .fm .daystats .nodata { font-size: 12.5px; }
   .fm .floorbar > .grow { display: none; }
@@ -367,9 +368,8 @@ body.fm-noscroll { overflow: hidden; }
   .fm .showmode button { flex: 1; padding: 0 4px; height: 34px; font-size: 13.5px; }
   .fm #editToggle { order: 4; height: 40px; padding: 0 10px; font-size: 13.5px; }
   .fm #editToggle svg { display: none; }
-  .fm .legend { flex-wrap: nowrap; overflow-x: auto; gap: 12px; padding: 6px 10px; font-size: 12px; scrollbar-width: none; }
-  .fm .legend::-webkit-scrollbar { display: none; }
-  .fm .legend .hl-note { margin-left: 0; position: sticky; right: 0; background: var(--fm-bg); padding-left: 6px; }
+  .fm .legend { flex-wrap: wrap; gap: 4px 12px; padding: 6px 10px; font-size: 12px; }
+  .fm .legend .hl-note { margin-left: 0; flex-basis: 100%; }
   .fm .calpop {
     position: fixed; left: 8px; right: 8px; top: auto; bottom: 8px; width: auto; max-width: none; z-index: 70;
     max-height: calc(100dvh - 16px); overflow: auto;
@@ -382,21 +382,25 @@ body.fm-noscroll { overflow: hidden; }
   .fm .mapctl .btn.small { height: 34px; }
   .fm #zoomPct { min-width: 2.8em; font-size: 12px; }
   .fm .mapopts-body { right: auto; left: -120px; }
-  /* 台の詳細は下から出す */
+  /* 台の詳細は画面の下から出す（マップの上の方に、選んだ台が見えるように動かす） */
   .fm .detail {
-    left: 0; right: 0; top: auto; bottom: 0; width: auto; max-height: 62%;
+    position: fixed; z-index: 60; left: 0; right: 0; top: auto; bottom: 0; width: auto; max-height: min(52dvh, 460px);
+    padding-bottom: calc(16px + env(safe-area-inset-bottom));
     border-radius: 14px 14px 0 0; padding: 14px 16px 16px;
   }
   .fm .detail::before { content: ""; position: absolute; left: 50%; top: 6px; width: 40px; height: 4px; margin-left: -20px; border-radius: 9px; background: var(--fm-line-strong); }
   #fmWrapRoot.detail-open .mapctl { display: none; }
   /* 編集の道具も下から出す */
   .fm .edittools {
-    left: 0; right: 0; top: auto; bottom: 0; width: auto; max-height: 52%;
+    left: 0; right: 0; top: auto; bottom: 0; width: auto; max-height: 45%;
     border-radius: 14px 14px 0 0;
   }
-  .fm .edittools.collapsed { max-height: none; }
+  /* たたんだときも画面の下に見出し（▴・保存）が残るように */
+  .fm .edittools.collapsed { max-height: none; top: auto; bottom: 0; }
   #fmWrapRoot.editing .mapctl { bottom: auto; top: 8px; }
-  .fm .selbar { display: flex; bottom: calc(52% + 10px); }
+  /* 編集の道具を開いているあいだは、マップを広く使えるよう拡大縮小のボタンを隠す（2本指で拡大縮小できる） */
+  #fmWrapRoot.editing:has(.edittools:not(.collapsed):not([hidden])) .mapctl { display: none; }
+  .fm .selbar { display: flex; bottom: calc(45% + 10px); }
   .fm .edittools.collapsed ~ .selbar { bottom: 60px; }
   .fm .et-help { display: none; }
   .fm .btn { height: 40px; }
@@ -406,11 +410,16 @@ body.fm-noscroll { overflow: hidden; }
   .fm .empty strong { font-size: 16px; }
   .fm-modal { place-items: end center; padding: 0; }
   .fm-modal .dialog { width: 100%; border-radius: 14px 14px 0 0; padding: 18px 16px calc(16px + env(safe-area-inset-bottom)); }
+  .fm-modal .dlg-actions { flex-wrap: wrap; }
   .fm-modal .dlg-actions .btn { flex: 1; height: 44px; }
-  .fm-toast { bottom: 18px; font-size: 13px; }
+  /* iPhone で入力欄を開いたときに画面が拡大されないよう 16px 以上に */
+  .fm-modal input, .fm-modal select { font-size: 16px; }
+  .fm-toast { top: calc(12px + env(safe-area-inset-top)); bottom: auto; font-size: 13px; transform: translate(-50%, -20px); }
+  .fm .seg.floors button { min-height: 36px; }
+  .fm .mapopts-body .check, .fm .mapopts-body .slider { min-height: 40px; display: flex; align-items: center; }
 }
-@media (max-width: 380px) {
-  .fm .daystats div:nth-child(n+2) { display: none; }
+@media (max-width: 360px) {
+  .fm .daystats div:nth-child(n+3) { display: none; }
   .fm .date-big { font-size: 26px; }
 }
 @media (prefers-reduced-motion: reduce) {
@@ -432,3 +441,6 @@ body.fm-noscroll { overflow: hidden; }
   .topbar { padding: 8px 12px; }
   .subtitle { display: none; }
 }
+
+.fm .d-warn { margin: 4px 0 2px; font-size: 12px; color: #b45309; }
+.fm-modal .dlg-actions #dlgAlt { order: -1; margin-right: auto; }

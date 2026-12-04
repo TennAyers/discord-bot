@@ -621,6 +621,8 @@ async function hallForRead(req, res) {
     return hall;
 }
 
+const FLOOR_IMAGES_LIMIT = 20 * 1024 * 1024;
+
 const unitDiff = u => (u && u.diffMissing !== true && typeof u.diff === 'number' && Number.isFinite(u.diff) ? u.diff : null);
 
 // 配置・背景画像・データのある日（とカレンダー用の集計）をまとめて返す
@@ -635,9 +637,13 @@ app.get('/api/halls/:id/floor', requireAuth, async (req, res) => {
         if (!doc && row?.slots_json?.length) { doc = floorLayout.slotsToLayout(row.slots_json); if (doc) source = 'old'; }
         if (!doc) { doc = floorLayout.emptyLayout(); source = 'empty'; }
 
+        // 背景画像は別のURLで（ブラウザに覚えてもらえるよう、画像が変わるとURLの v も変わる）
         const images = {};
         for (const fl of doc.floors) {
-            const url = row?.images_json?.[fl.id] || fl.background?.src || null;
+            const ver = row?.images?.[fl.id];
+            const url = ver
+                ? `/api/halls/${hall.id}/floor/image/${encodeURIComponent(fl.id)}?v=${ver}`
+                : fl.background?.src || null;
             if (url) images[fl.id] = { url, w: fl.background?.w || 0, h: fl.background?.h || 0 };
         }
         const totals = await getTotalsCached(hall.minrepo_url);
@@ -714,6 +720,26 @@ app.get('/api/halls/:id/floor/history', requireAuth, async (req, res) => {
     }
 });
 
+// フロアの背景画像そのもの
+app.get('/api/halls/:id/floor/image/:floorId', requireAuth, async (req, res) => {
+    try {
+        const hall = await hallForRead(req, res);
+        if (!hall) return;
+        const data = await db.getFloorImage(hall.id, String(req.params.floorId || '').slice(0, 40));
+        const m = /^data:(image\/(?:png|jpeg|webp));base64,(.*)$/is.exec(data || '');
+        if (!m) return res.status(404).end();
+        res.set('Content-Type', m[1].toLowerCase());
+        res.set('Cache-Control', 'private, max-age=31536000, immutable');
+        res.send(Buffer.from(m[2], 'base64'));
+    } catch (error) {
+        console.error('[GET /api/halls/:id/floor/image]', error);
+        res.status(500).end();
+    }
+});
+
+const countCells = doc => (Array.isArray(doc?.floors) ? doc.floors : [])
+    .reduce((s, f) => s + (Array.isArray(f?.cells) ? f.cells.length : 0), 0);
+
 // 配置を保存（ホールを登録した本人だけ）
 app.put('/api/halls/:id/floor', requireAuth, async (req, res) => {
     try {
@@ -723,6 +749,10 @@ app.put('/api/halls/:id/floor', requireAuth, async (req, res) => {
         if (!hall) return res.status(404).json({ error: 'ホールが見つかりません（配置を変えられるのは登録した本人だけです）。' });
         const doc = floorLayout.sanitizeLayout(req.body?.doc);
         if (!doc) return res.status(400).json({ error: '配置のデータが正しくありません。' });
+        // 台がすべて読めない形だったときは、保存済みの配置を消さないよう止める
+        if (countCells(req.body.doc) > 0 && countCells(doc) === 0) {
+            return res.status(400).json({ error: '台のデータが読み取れませんでした（保存していません）。' });
+        }
         await db.saveFloorLayout(hall.id, doc);
         res.json({ ok: true, doc });
     } catch (error) {
@@ -738,14 +768,22 @@ app.put('/api/halls/:id/floor/image', requireAuth, async (req, res) => {
         if (!hallId) return res.status(400).json({ error: '無効なホールIDです。' });
         const hall = await db.getHallById(hallId, req.user.discord_id);
         if (!hall) return res.status(404).json({ error: 'ホールが見つかりません（配置を変えられるのは登録した本人だけです）。' });
-        const floorId = String(req.body?.floorId || '').replace(/[^\w-]/g, '').slice(0, 40);
-        if (!floorId) return res.status(400).json({ error: 'フロアが指定されていません。' });
+        const floorId = String(req.body?.floorId || '');
+        // 保存済みの配置にあるフロアにだけ画像を付けられる（配置を先に保存してから送る）
+        const row = await db.getFloorLayout(hall.id);
+        const known = (row?.layout_json?.floors || []).some(f => String(f.id) === floorId);
+        if (!floorId || !known) return res.status(400).json({ error: 'フロアが見つかりません（先に配置を保存してください）。' });
         const data = req.body?.image_data ?? null;
         if (data !== null) {
-            if (typeof data !== 'string' || !/^data:image\/(png|jpeg|webp);base64,/i.test(data)) {
+            if (typeof data !== 'string' || !/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/i.test(data)) {
                 return res.status(400).json({ error: '画像の形式が正しくありません（PNG・JPEG・WebP）。' });
             }
             if (data.length > 6 * 1024 * 1024) return res.status(413).json({ error: '画像が大きすぎます。' });
+            // 無料のデータベースがいっぱいにならないよう、1人あたりの背景画像の合計に上限を設ける
+            const used = await db.getFloorImagesSize(req.user.discord_id, hall.id, floorId);
+            if (used + data.length > FLOOR_IMAGES_LIMIT) {
+                return res.status(413).json({ error: '背景画像の合計が上限（約20MB）を超えます。ほかのホールの画像を外してから試してください。' });
+            }
         }
         await db.saveFloorImage(hall.id, floorId, data);
         res.json({ ok: true });

@@ -183,7 +183,8 @@ function renderHallList() {
     div.querySelector('.hall-item-del').addEventListener('click', async () => {
       if (!confirm(`「${hall.hall_name}」を削除しますか？`)) return;
       await api(`/api/halls/${hall.id}`, { method: 'DELETE' });
-      if (window.Floor) Floor.dirty = false;
+      // 開いているホールそのものを消したときだけ、未保存の配置は捨ててよい
+      if (window.Floor && state.activeHall?.id === hall.id) Floor.dirty = false;
       await loadHalls();
     });
     container.appendChild(div);
@@ -192,7 +193,9 @@ function renderHallList() {
 
 
 async function selectHall(hall, skipDirtyConfirm = false) {
-  if (!skipDirtyConfirm && window.Floor && Floor.dirty && state.activeHall?.id !== hall.id) {
+  // 開いているのと同じホールなら、フロアマップは読み込み直さない（編集中の配置を消さないため）
+  const same = state.activeHall?.id === hall.id && window.Floor && Floor.hallId === hall.id;
+  if (!same && !skipDirtyConfirm && window.Floor && Floor.dirty) {
     if (!confirm('フロアマップの配置に保存していない変更があります。保存せずに別のホールへ切り替えますか？')) {
       return;
     }
@@ -218,6 +221,7 @@ async function selectHall(hall, skipDirtyConfirm = false) {
     $('cloneActiveHallBtn').classList.add('hidden');
   }
 
+  if (same) return;
   $('analyzeResults').innerHTML = '';
   $('analyzeSummary').classList.add('hidden');
   $('analyzeStatus').textContent = '';
