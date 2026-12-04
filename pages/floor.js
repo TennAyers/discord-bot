@@ -1412,21 +1412,29 @@ const Floor = {
         });
       }
       // 背景画像は、配置を保存したあとで送る（配置にあるフロアにだけ付けられるため）。最後の状態から決める
+      let failed = false;
       for (const f of floors) {
         const bg = f.background;
         if (bg && bg.pending) {
-          const info = pending[bg.pending];
+          const tok = bg.pending;
+          const info = pending[tok];
           if (info) {
             try {
               await api.image(hallId, f.id, info.url);
             } catch (err) {
-              if (seq === this.loadSeq && await confirmBox("背景の画像を保存できませんでした", `${esc(f.name)}：${esc(err.message)}<br>配置は保存しました。この画像を外しますか？`, "画像を外す")) {
+              // 配置は保存済みなので、サーバーと画面がずれている。「未保存」のままにして、もう一度保存してもらう
+              failed = true;
+              if (seq === this.loadSeq && await confirmBox("背景の画像を保存できませんでした", `${esc(f.name)}：${esc(err.message)}<br>配置は保存しました。この画像を外しますか？（外したら、もう一度「保存」してください）`, "画像を外す")) {
                 f.background = null;
                 this.render();
               }
               continue;
             }
             images[f.id] = info;
+            // 送った画像は、元に戻す履歴の中でも「保存済み」として扱う（同じ画像を何度も送らない）
+            const mark = `,"pending":"${tok}"`;
+            if (seq === this.loadSeq) this.undoStack = this.undoStack.map(s => s.split(mark).join(""));
+            delete pending[tok];
           }
           delete bg.pending;
         } else if (!bg && images[f.id] && !String(images[f.id].url).startsWith("/floor-presets/")) {
@@ -1436,8 +1444,9 @@ const Floor = {
         }
       }
       if (seq !== this.loadSeq) return;
-      if (this.rev === rev) {
-        this.dirty = !!floors.some(f => f.background && f.background.pending);
+      if (failed) this.dirty = true;
+      else if (this.rev === rev) {
+        this.dirty = false;
         this.markBase();
       }
       this.source = "saved";
