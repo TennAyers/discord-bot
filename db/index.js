@@ -200,6 +200,15 @@ async function getUser(discordId) {
 
 // ---------------- ユーザーごとのマイホール ----------------
 
+/** 全ユーザーが登録しているホールの URL（重複なし）。毎日の先読み用 */
+async function getAllHallUrls() {
+    if (!usePostgres) {
+        return [...new Set(localStore.user_halls.map(h => h.minrepo_url))];
+    }
+    const { rows } = await pool.query('SELECT DISTINCT minrepo_url FROM user_halls');
+    return rows.map(r => r.minrepo_url);
+}
+
 async function getUserHalls(discordId) {
     if (!usePostgres) {
         return localStore.user_halls.filter(h => h.discord_id === discordId);
@@ -381,6 +390,7 @@ module.exports = {
     upsertUser,
     getUser,
     getUserHalls,
+    getAllHallUrls,
     getHallById,
     addUserHall,
     updateUserHall,

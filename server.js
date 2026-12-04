@@ -10,6 +10,7 @@ const { getDropdownMachines, ALL_MACHINES } = require('./data/machines');
 const { fetchHallArticleList } = require('./services/minrepoScraper');
 const { analyzeHallHekomi, getAnalyzedUnitsForDate } = require('./services/hallAnalyzer');
 const { startBot } = require('./main');
+const { startPrefetchScheduler } = require('./services/prefetchScheduler');
 
 const app = express();
 const PORT = process.env.PORT || 3000;
@@ -344,6 +345,7 @@ async function bootstrap() {
         console.log(`サーバーを開きました (PORT: ${PORT})`);
     });
     startBot();
+    startPrefetchScheduler();
 }
 
 bootstrap().catch(err => {

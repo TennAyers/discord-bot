@@ -70,6 +70,9 @@ async function analyzeHallHekomi(hallUrl, options = {}) {
         // 最低G数フィルタ（最新日のG数）
         if (latestDay.games < minGames) continue;
 
+        // 差枚が隠れていて分からない台は判定できないので外す（0 として数えると誤判定になる）
+        if (latestDay.diffMissing) continue;
+
         // 連続マイナス日数の計算（最新日から遡る）
         let consecutiveMinusDays = 0;
         let totalDiff = 0;

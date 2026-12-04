@@ -214,7 +214,9 @@ function estimateSetting(spec, { games, diffCoins, bb, rb, mainSmallResult }) {
  */
 function analyzeUnitMetrics(unit) {
     const games = Number(unit.games) || 0;
-    const diff = Number(unit.diff) || 0;
+    // みんレポで差枚が隠れていて分からなかった台。数値としては 0 のままにし、差枚を使う計算はしない
+    const diffMissing = unit.diffMissing === true || unit.diff === null;
+    const diff = diffMissing ? 0 : (Number(unit.diff) || 0);
     const bb = Number(unit.bb) || 0;
     const rb = Number(unit.rb) || 0;
     const totalBonus = bb + rb;
@@ -223,12 +225,14 @@ function analyzeUnitMetrics(unit) {
     const bbProb = calcDenom(games, bb);
     const rbProb = calcDenom(games, rb);
     const combinedProb = calcDenom(games, totalBonus);
-    const payoutRate = calcPayoutRate(games, diff);
+    const payoutRate = diffMissing ? null : calcPayoutRate(games, diff);
 
     let grape = null;
     let hanahanaBell = null;
 
-    if (spec?.series === 'juggler') {
+    if (diffMissing) {
+        // 小役の逆算には差枚が要る
+    } else if (spec?.series === 'juggler') {
         grape = reverseCalculateJugglerGrape(spec, games, diff, bb, rb);
     } else if (spec?.series === 'hanahana') {
         hanahanaBell = reverseCalculateHanahanaBell(spec, games, diff, bb, rb);
@@ -236,7 +240,7 @@ function analyzeUnitMetrics(unit) {
 
     const settingEstimation = estimateSetting(spec, {
         games,
-        diffCoins: diff,
+        diffCoins: diffMissing ? null : diff,
         bb,
         rb,
         mainSmallResult: spec?.series === 'juggler' ? grape : hanahanaBell
@@ -249,6 +253,7 @@ function analyzeUnitMetrics(unit) {
         series: spec ? spec.series : 'other',
         games,
         diff,
+        diffMissing,
         bb,
         rb,
         bbProb,
