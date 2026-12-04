@@ -57,12 +57,13 @@ if ! grep -q '^DATABASE_URL=' .env 2>/dev/null; then
 fi
 chmod 600 .env
 
-echo "== 7/7 毎日の自動取得（7:30・9:30・12:30・18:30。取得済みの日は飛ばすので何度動いても軽い）"
-CRON_LINE="30 7,9,12,18 * * * cd $DIR && /usr/bin/node scripts/collect.js >> $LOG 2>&1; tail -n 5000 $LOG > $LOG.tmp && mv $LOG.tmp $LOG"
+echo "== 7/7 毎時の自動取得（毎時15分。前日分＋新しいホールの過去1年分を少しずつ。取得済みの日は飛ばすので軽い）"
+CRON_LINE="15 * * * * cd $DIR && /usr/bin/node scripts/collect.js >> $LOG 2>&1; tail -n 5000 $LOG > $LOG.tmp && mv $LOG.tmp $LOG"
 ( crontab -l 2>/dev/null | grep -v 'scripts/collect.js' || true; echo "$CRON_LINE" ) | crontab -
 crontab -l | grep collect.js
 
 echo
-echo "設置できました。まず試しに 1 日分だけ取得してみてください:"
-echo "  cd $DIR && node scripts/collect.js --days 1"
+echo "設置できました。まず試しに前日分だけ取得してみてください:"
+echo "  cd $DIR && node scripts/collect.js --no-backfill"
+echo "過去1年分は毎時少しずつ（1回15日分）取るので、新しいホールは約1日でそろいます。"
 echo "ログ: $LOG"
