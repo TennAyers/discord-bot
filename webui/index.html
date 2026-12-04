@@ -1,0 +1,385 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>みんレポ 出玉マップ</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="app">
+  <nav class="rail" aria-label="メニュー">
+    <div class="brand" aria-hidden="true"><span>出玉</span><span>MAP</span></div>
+    <button class="nav" data-view="floor" aria-current="page">
+      <svg viewBox="0 0 24 24"><rect x="3" y="4" width="7" height="7" rx="1.5"/><rect x="14" y="4" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
+      <span>フロアマップ</span>
+    </button>
+    <button class="nav" data-view="analysis">
+      <svg viewBox="0 0 24 24"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>
+      <span>分析・予測</span>
+    </button>
+    <button class="nav" data-view="fetch">
+      <svg viewBox="0 0 24 24"><path d="M12 3v12m0 0-4.5-4.5M12 15l4.5-4.5M4 17v2.5c0 .8.7 1.5 1.5 1.5h13c.8 0 1.5-.7 1.5-1.5V17"/></svg>
+      <span>データ取得</span>
+      <i class="busy-dot" id="busyDot" hidden></i>
+    </button>
+    <button class="nav" data-view="settings">
+      <svg viewBox="0 0 24 24"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></svg>
+      <span>機種名の<br>設定</span>
+    </button>
+    <div class="rail-foot">
+      <button class="rail-link" id="openFolder">保存フォルダを開く</button>
+    </div>
+  </nav>
+
+  <main>
+    <!-- ================= フロアマップ ================= -->
+    <section class="view" id="view-floor">
+      <header class="floorbar">
+        <div class="storegroup">
+          <select id="storeSel" class="store-select" aria-label="店舗"></select>
+          <div class="seg floors" id="floorTabs" role="tablist" aria-label="フロア"></div>
+        </div>
+        <div class="datestep" role="group" aria-label="日付">
+          <button class="step" id="prevDay" title="前日（←キー）" aria-label="前日">
+            <svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg>
+          </button>
+          <button class="date-face" id="dateBtn" aria-haspopup="dialog" title="カレンダーで日付を選ぶ">
+            <span class="date-big" id="dateBig">--/--</span>
+            <span class="date-wd" id="dateWd"></span>
+            <svg class="cal-ico" viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="15" rx="2"/><path d="M3.5 10h17M8 3v4M16 3v4"/></svg>
+          </button>
+          <select id="dateSel" hidden></select>
+          <div class="calpop" id="calPop" hidden role="dialog" aria-label="日付を選ぶ">
+            <div class="cal-head">
+              <button class="step" id="calPrev" aria-label="前の月"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button>
+              <strong id="calTitle"></strong>
+              <button class="step" id="calNext" aria-label="次の月"><svg viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></svg></button>
+            </div>
+            <div class="cal-wd"><span class="sun">日</span><span>月</span><span>火</span><span>水</span><span>木</span><span>金</span><span class="sat">土</span></div>
+            <div class="cal-grid" id="calGrid"></div>
+            <p class="cal-note">数字はその日のお店全体の総差枚（データがある日だけ選べます）</p>
+          </div>
+          <button class="step" id="nextDay" title="翌日（→キー）" aria-label="翌日">
+            <svg viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></svg>
+          </button>
+        </div>
+        <dl class="daystats" id="dayStats"></dl>
+        <div class="grow"></div>
+        <div class="seg" id="showMode" role="radiogroup" aria-label="台の表示">
+          <button role="radio" data-mode="both" aria-checked="true">機種と差枚</button>
+          <button role="radio" data-mode="name" aria-checked="false">機種名</button>
+          <button role="radio" data-mode="diff" aria-checked="false">差枚</button>
+          <button role="radio" data-mode="pred" aria-checked="false">明日の予測</button>
+        </div>
+        <button class="btn" id="editToggle" aria-pressed="false">
+          <svg viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16v4z"/></svg>配置を編集
+        </button>
+      </header>
+
+      <div class="legend" id="legend"></div>
+
+      <div class="floorwrap" id="floorWrap">
+        <svg id="floor" class="floor" aria-label="フロアマップ"><g id="world"></g></svg>
+
+        <div class="edittools" id="editTools" hidden>
+          <div class="et-head">
+            <strong>配置の編集</strong>
+            <span class="unsaved" id="unsaved" hidden>未保存</span>
+          </div>
+          <div class="seg editmode" id="editMode" role="radiogroup" aria-label="マウスの使い方">
+            <button role="radio" data-t="select" aria-checked="true" title="台を選ぶ・動かす">台を選ぶ</button>
+            <button role="radio" data-t="pan" aria-checked="false" title="ドラッグで画面を動かす（Hキー）">画面移動</button>
+            <button role="radio" data-t="shape" aria-checked="false" title="島の形を選ぶ・動かす・大きさを変える（Jキー）">島の形</button>
+          </div>
+          <label class="slider cellsize2">マスの大きさ <input type="range" id="cellScale2" min="0.4" max="2.5" step="0.05" value="1"></label>
+          <div class="et-group">
+            <h3>台を作る</h3>
+            <button class="btn block" id="toImport">マップ画像から作成</button>
+            <button class="btn block" id="addIsland">島・円卓を追加</button>
+            <button class="btn block" id="addUnplaced">未配置の台を追加 <b id="unplacedCount"></b></button>
+            <button class="btn block" id="addBlank" title="柱や使えない台の場所。番号を振るときは飛ばされます">空白マス（柱・使えない台）を追加</button>
+            <button class="btn block" id="addLabel">文字を追加</button>
+          </div>
+          <div class="et-group">
+            <h3>フロア</h3>
+            <div class="row2">
+              <button class="btn" id="renameFloor">名前を変える</button>
+              <button class="btn danger" id="delFloor" title="今のフロアを削除">削除</button>
+            </div>
+            <p class="et-mini">上のフロアのタブの「＋ フロア」で、2F などを追加できます。</p>
+          </div>
+          <div class="et-group">
+            <h3>台番号を振り直す</h3>
+            <button class="btn block primary-soft" id="rangeNum">始点と終点を選んで番号を振る</button>
+            <p class="et-mini">機種を選ぶと、その機種の実際の台番号を順番に入れます。新台入替で番号が変わったときに。</p>
+          </div>
+          <div class="et-group">
+            <h3>選んだ台 <span id="selCount" class="muted"></span></h3>
+            <div class="row3">
+              <button class="btn small" id="selAll" title="Ctrl+A">すべて選ぶ</button>
+              <button class="btn small" id="copySel" title="Ctrl+C">コピー</button>
+              <button class="btn small" id="pasteSel" title="Ctrl+V">貼り付け</button>
+            </div>
+            <button class="btn block" id="sortSel" title="選んだ台の番号を、並びどおり小さい順に並べ直す（円卓・弧は円に沿って）">並び順を整える</button>
+            <p class="et-mini">Alt＋クリックで、その島の台をすべて選べます。</p>
+            <div class="row2">
+              <button class="btn" id="shiftNums">番号をずらす</button>
+              <button class="btn" id="renumber">連番にする</button>
+            </div>
+            <div class="row2">
+              <button class="btn" id="blankSel" title="選んだ台を柱・使えない台にする">空白にする</button>
+              <button class="btn" id="insertBlank" title="選んだ1台の場所を空白にして、後ろの番号を1台ずつ送る">空白を入れて送る</button>
+            </div>
+            <div class="row2">
+              <button class="btn" id="rotL" title="左に回す（円卓は1台分ずつ）">↺ 左に回す</button>
+              <button class="btn" id="rotR" title="右に回す（円卓は1台分ずつ）">右に回す ↻</button>
+            </div>
+            <button class="btn block danger" id="delSel">削除</button>
+          </div>
+          <div class="et-group">
+            <h3>島の形</h3>
+            <p class="et-mini">上の「島の形」モードで、島をクリックして選び、ドラッグで動かす・丸をドラッグで大きさを変える。何もない所をドラッグすると四角の島を描けます。</p>
+            <div class="row2">
+              <button class="btn" id="addRectShape">四角を追加</button>
+              <button class="btn" id="addRingShape">円卓を追加</button>
+            </div>
+            <div class="row3">
+              <button class="btn small" id="dupShape">複製</button>
+              <button class="btn small" id="rotShape" title="四角は90°、弧は15°ずつ">回す</button>
+              <button class="btn small danger" id="delShape" title="Deleteキー">削除</button>
+            </div>
+            <label class="check"><input type="checkbox" id="shapeWithCells" checked> 中の台も一緒に動かす</label>
+            <label class="check"><input type="checkbox" id="autoFit" checked> 台を島の形に自動でそろえる</label>
+            <div class="row2">
+              <button class="btn" id="fitSel" title="選んだ島（または選んだ台がある島）の台を、まっすぐ等間隔にそろえる">この島をそろえる</button>
+              <button class="btn primary-soft" id="fitAll" title="すべての島の台を、島の形に合わせてそろえる">すべてそろえる</button>
+            </div>
+            <div class="row2">
+              <button class="btn" id="remakeShapes" title="読み取った帯（なければ台の並び）から島の形を作り直す">すべて作り直す</button>
+              <button class="btn" id="clearShapes">すべて消す</button>
+            </div>
+          </div>
+          <div class="et-group">
+            <h3>背景のマップ画像</h3>
+            <div class="row2">
+              <button class="btn" id="chooseBg">画像を選ぶ</button>
+              <button class="btn" id="clearBg">外す</button>
+            </div>
+            <label class="check"><input type="checkbox" id="moveBg"> 画像をドラッグで動かす</label>
+            <label class="slider">大きさ <input type="range" id="bgScale" min="-1.5" max="3" step="0.01"></label>
+            <label class="slider">濃さ <input type="range" id="bgAlpha" min="0" max="1" step="0.05"></label>
+          </div>
+          <div class="et-group">
+            <div class="row2">
+              <button class="btn" id="undoBtn" title="Ctrl+Z">元に戻す</button>
+              <button class="btn" id="resetLayout">初期配置</button>
+            </div>
+            <button class="btn primary block" id="saveBtn">保存 <kbd>Ctrl+S</kbd></button>
+          </div>
+          <p class="et-help">台をドラッグで移動。空いている所をドラッグで範囲選択（Shiftで追加）。ダブルクリックで番号を変更。矢印キーで少しずつ動かす。画面の移動はスペースキーを押しながらドラッグ。</p>
+        </div>
+
+        <div class="mapctl">
+          <button class="icon" id="zoomOut" aria-label="縮小">−</button>
+          <span id="zoomPct">100%</span>
+          <button class="icon" id="zoomIn" aria-label="拡大">＋</button>
+          <button class="btn small" id="zoomFit">全体を表示</button>
+          <label class="check small"><input type="checkbox" id="showShapes" checked> 島の形</label>
+          <label class="check small"><input type="checkbox" id="showBg" checked> 背景画像</label>
+          <label class="slider small cellsize">マスの大きさ <input type="range" id="cellScale" min="0.4" max="2.5" step="0.05" value="1"></label>
+        </div>
+
+        <aside class="detail" id="detail" hidden>
+          <button class="close" id="detailClose" aria-label="閉じる">×</button>
+          <div class="d-num" id="dNum"></div>
+          <div class="d-model" id="dModel"></div>
+          <div class="d-changed" id="dChanged" hidden></div>
+          <div class="d-diff" id="dDiff"></div>
+          <dl class="d-meta" id="dMeta"></dl>
+          <h4>この台の最近の差枚</h4>
+          <div class="hist" id="dHist"></div>
+          <button class="btn block" id="dHilite">同じ機種の台を強調</button>
+        </aside>
+
+        <div class="empty" id="floorEmpty" hidden></div>
+        <div class="tip" id="tip" hidden></div>
+        <div class="ctxmenu" id="ctxmenu" hidden></div>
+      </div>
+    </section>
+
+    <!-- ================= マップ画像から作成 ================= -->
+    <section class="view" id="view-import" hidden>
+      <header class="impbar">
+        <button class="btn ghost" id="impBack">
+          <svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg>フロアマップに戻る
+        </button>
+        <ol class="steps">
+          <li><button class="btn" id="impChoose">マップ画像を選ぶ</button>
+            <button class="btn small" id="impAddRight" title="同じフロアの続きの画像を右につなげる">＋右に画像</button>
+            <button class="btn small" id="impAddBelow" title="同じフロアの続きの画像を下につなげる">＋下に画像</button></li>
+          <li><button class="btn" id="impRead">自動で読み取る（無料）</button></li>
+          <li><span>列と円卓を確認・修正</span></li>
+          <li><button class="btn primary" id="impBuild">この内容で配置を作る</button></li>
+        </ol>
+        <span class="muted" id="impDate"></span>
+      </header>
+      <div class="impwrap">
+        <div class="impcanvas">
+          <div class="seg tools" id="impTools" role="radiogroup" aria-label="道具">
+            <button role="radio" data-tool="select" aria-checked="true">選択・移動</button>
+            <button role="radio" data-tool="click" aria-checked="false">帯をクリックで追加</button>
+            <button role="radio" data-tool="row" aria-checked="false">列を描く</button>
+            <button role="radio" data-tool="round" aria-checked="false">円卓を描く</button>
+            <button role="radio" data-tool="arc4" aria-checked="false" title="弧の形の帯の4つの角をクリック">弧（4つの角をクリック）</button>
+            <button role="radio" data-tool="erase" aria-checked="false">範囲で削除</button>
+          </div>
+          <svg id="impSvg" class="floor"><g id="impWorld"></g></svg>
+          <div class="impstatus" id="impStatus">マップ画像を選んでください。</div>
+        </div>
+        <div class="splitter" id="impSplit" title="ドラッグで右側の幅を変える" role="separator" aria-orientation="vertical"></div>
+        <aside class="impside">
+          <h3>列・円卓 <span class="muted" id="bankCount"></span></h3>
+          <ul class="banklist" id="bankList"></ul>
+          <div class="bankedit" id="bankEdit" hidden>
+            <label>機種
+              <select id="bankModel"></select>
+            </label>
+            <div class="row2">
+              <label>台数 <input type="number" id="bankCount2" min="1" placeholder="自動"></label>
+              <label class="check"><input type="checkbox" id="bankRev"> 番号を逆向き</label>
+            </div>
+            <div class="arcbox" id="arcBox" hidden>
+              <span class="lbl">台を並べる範囲（円卓の一部だけのときに）</span>
+              <div class="seg arcpre" id="arcPre">
+                <button data-a="all">全周</button><button data-a="top">上</button><button data-a="right">右</button>
+                <button data-a="bottom">下</button><button data-a="left">左</button>
+              </div>
+              <div class="row2">
+                <label>開始（度）<input type="number" id="arcA0" step="5" placeholder="-"></label>
+                <label>終了（度）<input type="number" id="arcA1" step="5" placeholder="-"></label>
+              </div>
+              <span class="lbl">0度＝右、90度＝下、時計回り</span>
+            </div>
+            <div class="row2">
+              <button class="btn" id="bankRound">円卓にする</button>
+              <button class="btn danger" id="bankDel">削除</button>
+            </div>
+          </div>
+          <h3>番号の振り方</h3>
+          <label class="check"><input type="checkbox" id="optBottomUp" checked> 下の列から上へ番号が増える</label>
+          <label class="check"><input type="checkbox" id="optRightFirst" checked> 同じ高さなら右から振る</label>
+          <h3>機種ごとの台数 <span class="muted">データ／枠</span></h3>
+          <ul class="summary" id="impSummary"></ul>
+        </aside>
+      </div>
+    </section>
+
+    <!-- ================= 分析・予測 ================= -->
+    <section class="view" id="view-analysis" hidden>
+      <header class="floorbar">
+        <select id="anaStore" class="store-select" aria-label="店舗"></select>
+        <div class="ana-target">
+          <span class="muted">予測する日</span>
+          <span class="date-big" id="anaTarget">--/--</span>
+          <span class="date-wd" id="anaTargetWd"></span>
+        </div>
+        <p class="ana-basis" id="anaBasis"></p>
+        <div class="grow"></div>
+        <div class="seg" id="anaTabs" role="tablist">
+          <button role="tab" data-tab="pred" aria-checked="true">明日の狙い目</button>
+          <button role="tab" data-tab="trend" aria-checked="false">お店の傾向</button>
+          <button role="tab" data-tab="hj" aria-checked="false">ハナハナ・ジャグラー</button>
+        </div>
+      </header>
+      <div class="page ana" id="anaBody"></div>
+    </section>
+
+    <!-- ================= データ取得 ================= -->
+    <section class="view" id="view-fetch" hidden>
+      <div class="page">
+        <h1>みんレポからデータを取得</h1>
+        <div class="form">
+          <section class="fsec">
+            <h2>店舗</h2>
+            <div class="row">
+              <select id="mylist" class="grow"></select>
+              <button class="btn" id="mlDelete">マイリストから外す</button>
+            </div>
+            <label class="field">みんレポのURL（店舗のタグページ、または日付のページ）
+              <input type="url" id="urlInput" placeholder="https://min-repo.com/tag/...">
+            </label>
+            <div class="row">
+              <input type="text" id="mlName" placeholder="マイリストに付ける店舗名">
+              <button class="btn" id="mlAdd">マイリストに追加</button>
+            </div>
+          </section>
+          <section class="fsec">
+            <h2>期間</h2>
+            <div class="row">
+              <input type="date" id="dStart"><span class="muted">〜</span><input type="date" id="dEnd">
+              <div class="seg quick">
+                <button data-days="1">昨日</button><button data-days="7">直近7日</button><button data-days="30">直近30日</button>
+              </div>
+            </div>
+            <p class="hint">タグページを指定したときだけ使います。日付のページなら、その日だけ取得します。</p>
+          </section>
+          <section class="fsec">
+            <h2>設定を推測する機種 <span class="muted">（エクセルの分析用）</span></h2>
+            <div id="modelChips"></div>
+            <label class="check big"><input type="checkbox" id="fetchAll" checked> 全台の差枚も取得する（フロアマップ・分析用）</label>
+          </section>
+          <section class="fsec">
+            <h2>その他の機種の詳細データ <span class="muted">（BB・RB回数など。分析用で、エクセルには入りません）</span></h2>
+            <label class="check big" style="margin:0"><input type="checkbox" id="extraOn"> その他の機種も詳細データを取得する</label>
+            <div id="extraBox" hidden>
+              <div class="row" style="margin:4px 0 8px">
+                <button class="btn small" id="extraAll">すべて選ぶ</button>
+                <button class="btn small" id="extraNone">すべて外す</button>
+                <span class="muted" id="extraInfo"></span>
+              </div>
+              <div class="chips" id="extraChips"></div>
+            </div>
+          </section>
+          <div class="actions">
+            <button class="btn primary big" id="startFetch">データ取得を始める</button>
+          </div>
+        </div>
+        <section class="log" id="logBox" hidden>
+          <h2>進み具合</h2>
+          <ol id="logList"></ol>
+          <div class="done" id="doneBox" hidden></div>
+        </section>
+      </div>
+    </section>
+
+    <!-- ================= 機種名の設定 ================= -->
+    <section class="view" id="view-settings" hidden>
+      <div class="page">
+        <h1>機種名の設定</h1>
+        <p class="lead">店舗によって機種名の書き方が違うときは、みんレポに出ている名前をそのまま入れてください。複数あるときは「,」で区切ります。空欄なら左の名前で探します。</p>
+        <table class="aliases"><tbody id="aliasRows"></tbody></table>
+        <div class="actions"><button class="btn primary" id="saveAliases">保存</button></div>
+      </div>
+    </section>
+  </main>
+</div>
+
+<div class="modal" id="modal" hidden>
+  <form class="dialog" id="dialog" method="dialog">
+    <h2 id="dlgTitle"></h2>
+    <div id="dlgBody"></div>
+    <div class="dlg-actions">
+      <button type="button" class="btn" id="dlgCancel">キャンセル</button>
+      <button type="submit" class="btn primary" id="dlgOk">OK</button>
+    </div>
+  </form>
+</div>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<script src="app.js"></script>
+<script src="floor.js"></script>
+<script src="importer.js"></script>
+<script src="analysis.js"></script>
+</body>
+</html>

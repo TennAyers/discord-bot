@@ -1,0 +1,11 @@
+pandas
+beautifulsoup4
+openpyxl
+selenium
+webdriver-manager
+tkcalendar
+babel
+requests
+cloudscraper
+anthropic
+pywebview
