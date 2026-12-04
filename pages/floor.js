@@ -35,7 +35,7 @@ function seqFrom(start, count, skip49) {
   return out;
 }
 const isTouch = () => window.matchMedia("(pointer: coarse)").matches;
-const isNarrow = () => window.matchMedia("(max-width: 760px), (max-height: 500px) and (pointer: coarse)").matches;
+const isNarrow = () => window.matchMedia("(max-width: 760px), (orientation: landscape) and (max-height: 500px)").matches;
 
 /* ---------- サーバーとのやりとり ---------- */
 async function http(url, options = {}) {
@@ -207,7 +207,14 @@ function readImageFile(file, maxSide = 3000) {
 const Floor = {
   CW: 60, CH: 50,
   hall: null, hallId: null, isOwner: false,
-  doc: null, layout: { cells: [], labels: [], shapes: [], background: null }, images: {}, image: null,
+  doc: null, layout: { cells: [], labels: [], shapes: [], background: null }, images: {}, pendingData: {},
+  /* 今のフロアの背景画像：読み込んだばかり（未保存）の画像か、保存済み・初期配置の画像 */
+  get image() {
+    const bg = this.layout && this.layout.background;
+    if (!bg) return null;
+    if (bg.pending) return this.pendingData[bg.pending] || null;
+    return this.images[this.layout.id] || null;
+  },
   dates: [], date: null, day: {}, totals: {}, analyzed: {},
   k: 1, tx: 24, ty: 24, mode: "both", edit: false,
   sel: new Set(), hilite: null, focusNum: null, dirty: false, undoStack: [], space: false, drag: null,
@@ -237,7 +244,7 @@ const Floor = {
     // 読み込みが終わるまでは、前のホールの「配置を編集」を出さない
     this.isOwner = false;
     $("#editToggle").hidden = true;
-    this.pendingImages = {}; this.rev = 0; this.baseDoc = null; this.baseImages = {};
+    this.pendingData = {}; this.rev = 0; this.baseDoc = null; this.baseImages = {};
     this.doc = null; this.layout = { cells: [], labels: [], shapes: [], background: null };
     this.day = {}; this.dates = []; this.date = null; this.analyzed = {}; this.totals = {};
     this.dirty = false; this.undoStack = []; this.sel.clear(); this.hilite = null; this.focusNum = null;
@@ -269,6 +276,7 @@ const Floor = {
     // 島の形が無い配置（以前の画面の台枠から変換したものなど）は、台の並びから作っておく
     for (const fl of this.doc.floors) if (fl.cells.length && !(fl.shapes && fl.shapes.length)) fl.shapes = shapesFromCells(fl.cells, this.CW, this.CH);
     this.markBase();
+    this.scrollMapIntoView();
     await this.loadDay();
     if (seq !== this.loadSeq) return;
     this.fit(this.pref("zoom", this.defaultZoom()));
@@ -285,7 +293,7 @@ const Floor = {
     if (!this.baseDoc) return;
     this.doc.floors = JSON.parse(this.baseDoc);
     this.images = { ...this.baseImages };
-    this.pendingImages = {};
+    this.pendingData = {};
     this.dirty = false;
     this.useFloor(Math.min(this.floorIdx, this.doc.floors.length - 1), false);
     this.render();
@@ -1168,7 +1176,7 @@ const Floor = {
     const bg = this.layout.background;
     $("#bgScale").value = Math.log2((bg && bg.scale) || 1);
     $("#bgAlpha").value = (bg && bg.alpha) ?? 0.35;
-    if (on && isNarrow()) this.setEditTool("pan");
+    if (on && isNarrow()) { this.setEditTool("pan"); this.scrollMapIntoView(); }
     this.renderFloorTabs();
     this.render();
   },
@@ -1186,6 +1194,8 @@ const Floor = {
     Object.assign(this.layout, JSON.parse(s));
     this.sel.clear();
     this.changed();
+    // 最後に保存した状態まで戻したら「未保存」を消す
+    if (this.baseDoc && JSON.stringify(this.doc.floors) === this.baseDoc) { this.dirty = false; this.updateEditInfo(); }
   },
   updateEditInfo() {
     $("#unsaved").hidden = !this.dirty;
@@ -1270,7 +1280,19 @@ const Floor = {
     const sh = shapesFromCells(cells, this.CW, this.CH);
     this.layout.shapes = (this.layout.shapes || []).concat(sh);
     this.changed();
+    if (!at) this.panToCells(cells);
     toast("追加しました。ドラッグで位置を合わせてください");
+  },
+  /* 指定した台が画面の真ん中あたりに来るよう動かす（倍率はそのまま） */
+  panToCells(cells) {
+    if (!cells.length) return;
+    const r = this.svg.getBoundingClientRect();
+    const xs = cells.map(c => (c.x + 0.5) * this.CW), ys = cells.map(c => (c.y + 0.5) * this.CH);
+    const mx = (Math.min(...xs) + Math.max(...xs)) / 2, my = (Math.min(...ys) + Math.max(...ys)) / 2;
+    const left = this.leftInset();
+    this.tx = left + (r.width - left) / 2 - mx * this.k;
+    this.ty = r.height / 2 - my * this.k;
+    this.applyTransform();
   },
   addUnplaced() {
     const placed = new Set(this.allCells().map(c => c.num));
@@ -1372,31 +1394,53 @@ const Floor = {
     const hallId = this.hallId, seq = this.loadSeq, rev = this.rev;
     try {
       // 画面だけで使う値は送らない
-      const doc = { floors: this.doc.floors.map(f => ({ id: f.id, name: f.name, cells: f.cells, labels: f.labels || [], shapes: f.shapes || [], background: f.background || null })) };
+      // 送る時点のフロアと画像を覚えておく（保存中にホールを切り替えても混ざらないように）
+      const floors = this.doc.floors.slice();
+      const images = this.images, pending = this.pendingData;
+      // 画面だけで使う値（読み込んだだけの画像の印 pending）は送らない
+      const bgOut = bg => { if (!bg) return null; const { pending: _p, ...rest } = bg; return rest; };
+      const doc = { floors: floors.map(f => ({ id: f.id, name: f.name, cells: f.cells, labels: f.labels || [], shapes: f.shapes || [], background: bgOut(f.background) })) };
       const res = await api.save(hallId, doc);
-      if (seq !== this.loadSeq) return;
-      // サーバーがフロアの id を付け直したときは、それに合わせる
+      // サーバーがフロアの id を付け直したときは、それに合わせる（古い id → 新しい id を一度に置き換える）
       const saved = res && res.doc && Array.isArray(res.doc.floors) ? res.doc.floors : null;
-      if (saved && saved.length === this.doc.floors.length) {
-        saved.forEach((sf, i) => {
-          const f = this.doc.floors[i];
-          if (f.id === sf.id) return;
-          if (this.images[f.id]) { this.images[sf.id] = this.images[f.id]; delete this.images[f.id]; }
-          if (f.id in this.pendingImages) { this.pendingImages[sf.id] = this.pendingImages[f.id]; delete this.pendingImages[f.id]; }
-          f.id = sf.id;
+      if (saved && saved.length === floors.length) {
+        const old = { ...images };
+        for (const k of Object.keys(images)) delete images[k];
+        floors.forEach((f, i) => {
+          if (old[f.id]) images[saved[i].id] = old[f.id];
+          f.id = saved[i].id;
         });
       }
-      // 背景画像の変更は、配置を保存したあとで送る（配置にあるフロアにだけ付けられるため）
-      for (const [fid, data] of Object.entries(this.pendingImages)) {
-        const f = this.doc.floors.find(x => x.id === fid);
-        const stale = !f || (data && !f.background) || (data === null && f.background && this.images[fid]);
-        if (!stale) await api.image(hallId, fid, data);
-        delete this.pendingImages[fid];
+      // 背景画像は、配置を保存したあとで送る（配置にあるフロアにだけ付けられるため）。最後の状態から決める
+      for (const f of floors) {
+        const bg = f.background;
+        if (bg && bg.pending) {
+          const info = pending[bg.pending];
+          if (info) {
+            try {
+              await api.image(hallId, f.id, info.url);
+            } catch (err) {
+              if (seq === this.loadSeq && await confirmBox("背景の画像を保存できませんでした", `${esc(f.name)}：${esc(err.message)}<br>配置は保存しました。この画像を外しますか？`, "画像を外す")) {
+                f.background = null;
+                this.render();
+              }
+              continue;
+            }
+            images[f.id] = info;
+          }
+          delete bg.pending;
+        } else if (!bg && images[f.id] && !String(images[f.id].url).startsWith("/floor-presets/")) {
+          // サーバーにある画像（読み込んで保存した画像も含む）を消す
+          await api.image(hallId, f.id, null);
+          delete images[f.id];
+        }
       }
       if (seq !== this.loadSeq) return;
-      if (this.rev === rev) this.dirty = false;
+      if (this.rev === rev) {
+        this.dirty = !!floors.some(f => f.background && f.background.pending);
+        this.markBase();
+      }
       this.source = "saved";
-      this.markBase();
       this.updateEditInfo();
       toast("配置を保存しました");
     } catch (err) {
@@ -1417,8 +1461,7 @@ const Floor = {
     const fl = fresh.doc.floors.find(f => f.id === layout.id) || fresh.doc.floors[0];
     this.snapshot();
     Object.assign(layout, { cells: fl.cells, labels: fl.labels || [], shapes: fl.shapes || [], background: fl.background });
-    delete this.pendingImages[layout.id];
-    if (fresh.images[fl.id]) { this.images[layout.id] = fresh.images[fl.id]; this.image = fresh.images[fl.id]; }
+    if (fresh.images[fl.id]) this.images[layout.id] = fresh.images[fl.id];
     this.sel.clear();
     this.changed();
     this.fit(this.pref("zoom", this.defaultZoom()));
@@ -1430,13 +1473,12 @@ const Floor = {
       toast("画像を読み込んでいます…");
       const info = await readImageFile(file);
       if (seq !== this.loadSeq || layout !== this.layout) return;
-      // サーバーへは「保存」のときに送る（それまでは元に戻せる）
-      this.pendingImages[layout.id] = info.url;
-      this.images[layout.id] = info;
+      // サーバーへは「保存」のときに送る。背景に印（pending）を付けておくので、元に戻すと画像も戻る
+      const token = "p" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+      this.pendingData[token] = info;
       this.snapshot();
       const old = this.layout.background || {};
-      this.layout.background = { x: old.x || 0, y: old.y || 0, scale: old.src ? 1 : (old.scale || 1), alpha: old.alpha ?? 0.35, w: info.w, h: info.h };
-      this.image = info;
+      this.layout.background = { x: old.x || 0, y: old.y || 0, scale: old.src ? 1 : (old.scale || 1), alpha: old.alpha ?? 0.35, w: info.w, h: info.h, pending: token };
       $("#showBg").checked = true;
       $("#bgScale").value = Math.log2(this.layout.background.scale);
       this.changed();
@@ -1448,10 +1490,8 @@ const Floor = {
   clearBg() {
     if (!this.layout.background) return;
     this.snapshot();
+    // サーバーの画像は「保存」のとき、背景が無いままなら消す（元に戻せば消さない）
     this.layout.background = null;
-    // サーバーの画像は「保存」のときに消す。元に戻せるよう、画面の画像はそのまま持っておく
-    const img = this.images[this.layout.id];
-    if (img && !String(img.url).startsWith("/floor-presets/")) this.pendingImages[this.layout.id] = null;
     this.changed();
     toast("背景の画像を外しました（保存するまでは元に戻せます）");
   },
@@ -1478,7 +1518,8 @@ const Floor = {
       // 今あるフロアの id と背景はそのまま引き継ぐ
       const old = this.doc.floors[i];
       if (old) fl.id = old.id;
-      while (seen.has(fl.id)) fl.id = `${fl.id.slice(0, 34)}_${i + 1}`;
+      const base = fl.id.slice(0, 30);
+      for (let k = 2; seen.has(fl.id); k++) fl.id = `${base}_${k}`;
       seen.add(fl.id);
       fl.background = old ? old.background : null;
       if (!fl.shapes.length) fl.shapes = shapesFromCells(fl.cells, this.CW, this.CH);
@@ -1968,12 +2009,14 @@ const Floor = {
   onShow() {
     this.init();
     this.sizeToViewport();
-    // スマホではマップを画面いっぱいに使う（上へスクロールすればホール名などに戻れる）
-    if (isNarrow()) {
-      const root = $("#fmWrapRoot");
-      if (root) window.scrollTo({ top: root.getBoundingClientRect().top + window.scrollY - 4 });
-    }
+    this.scrollMapIntoView();
     if (this.pendingFit != null) this.fit(this.pendingFit); else this.applyTransform();
+  },
+  /* スマホではマップを画面いっぱいに使う（上へスクロールすればホール名などに戻れる） */
+  scrollMapIntoView() {
+    if (!isNarrow() || !this.visible() || this.full) return;
+    const root = $("#fmWrapRoot");
+    if (root) window.scrollTo({ top: root.getBoundingClientRect().top + window.scrollY - 4 });
   },
   sizeToViewport() {
     const root = $("#fmWrapRoot");
@@ -1987,6 +2030,10 @@ const Floor = {
     root.style.height = h + "px";
   },
   toggleFull(on = !this.full) {
+    // 広さが変わるので、今見ている倍率のまま中心を合わせ直す（全体表示だったときは全体に合わせ直す）
+    const r0 = this.svg.getBoundingClientRect();
+    const cx = (r0.width / 2 - this.tx) / this.k, cy = (r0.height / 2 - this.ty) / this.k;
+    const wasFit = this.k <= this.fitK() * 1.02;
     this.full = on;
     const root = $("#fmWrapRoot");
     root.classList.toggle("full", on);
@@ -1994,10 +2041,6 @@ const Floor = {
     $("#fullBtn").setAttribute("aria-pressed", on);
     $("#fullBtn").title = on ? "全画面を終える（Esc）" : "全画面で表示";
     if (on) root.style.height = ""; else this.sizeToViewport();
-    // 広さが変わるので、今見ている倍率のまま中心を合わせ直す（全体表示のときは全体に合わせ直す）
-    const r0 = this.svg.getBoundingClientRect();
-    const cx = (r0.width / 2 - this.tx) / this.k, cy = (r0.height / 2 - this.ty) / this.k;
-    const wasFit = this.k <= this.fitK() * 1.02;
     requestAnimationFrame(() => {
       if (wasFit) return this.fit();
       const r = this.svg.getBoundingClientRect();
@@ -2013,7 +2056,6 @@ const Floor = {
     this.layout = this.doc.floors[i];
     this.layout.labels = this.layout.labels || [];
     this.layout.shapes = this.layout.shapes || [];
-    this.image = this.images[this.layout.id] || null;
     this.shapeSel = null;
     this.undoStack = [];
     this.sel.clear();
@@ -2037,6 +2079,7 @@ const Floor = {
   },
   async addFloor() {
     const n = this.doc.floors.length;
+    if (n >= 10) return toast("フロアは10個までです");
     const v = await dialog({ title: "フロアを追加", body: "新しいフロアの配置は「島・円卓を追加」などで作れます。", ok: "追加",
       fields: [{ name: "name", label: "フロアの名前", value: `${n + 1}F` }] });
     if (!v || !v.name.trim()) return;

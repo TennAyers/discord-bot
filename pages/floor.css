@@ -350,7 +350,7 @@ body.fm-noscroll { overflow: hidden; }
 }
 
 /* ---------- スマホ ---------- */
-@media (max-width: 760px), (max-height: 500px) and (pointer: coarse) {
+@media (max-width: 760px), (orientation: landscape) and (max-height: 500px) {
   .fm { font-size: 15px; }
   #fmWrapRoot { border-radius: 10px; }
   .fm .floorbar { gap: 4px 10px; padding: 6px 8px 8px; }
@@ -413,8 +413,12 @@ body.fm-noscroll { overflow: hidden; }
   .fm-modal .dlg-actions { flex-wrap: wrap; }
   .fm-modal .dlg-actions .btn { flex: 1; height: 44px; }
   /* iPhone で入力欄を開いたときに画面が拡大されないよう 16px 以上に */
-  .fm-modal input, .fm-modal select { font-size: 16px; }
-  .fm-toast { top: calc(12px + env(safe-area-inset-top)); bottom: auto; font-size: 13px; transform: translate(-50%, -20px); }
+  .fm-modal input[type=number], .fm-modal input[type=text], .fm-modal select { font-size: 16px; }
+  .fm-toast { top: max(8px, env(safe-area-inset-top)); bottom: auto; font-size: 13px; width: max-content; max-width: calc(100vw - 24px); transform: translate(-50%, -20px); }
+  /* 保存ボタンは、道具を下へスクロールしても見えるように */
+  .fm .et-body .et-save { position: sticky; top: -12px; z-index: 2; background: var(--fm-surface); padding: 6px 0; margin: -6px 0; }
+  /* 台の詳細を開いているあいだは凡例を隠して、マップを広く */
+  #fmWrapRoot.detail-open .legend { display: none; }
   .fm .seg.floors button { min-height: 36px; }
   .fm .mapopts-body .check, .fm .mapopts-body .slider { min-height: 40px; display: flex; align-items: center; }
 }
@@ -444,3 +448,8 @@ body.fm-noscroll { overflow: hidden; }
 
 .fm .d-warn { margin: 4px 0 2px; font-size: 12px; color: #b45309; }
 .fm-modal .dlg-actions #dlgAlt { order: -1; margin-right: auto; }
+
+/* 縦が短いスマホ：台の詳細を低めにして、タップした台が隠れないように */
+@media (max-width: 760px) and (max-height: 700px) {
+  .fm .detail { max-height: 40dvh; }
+}

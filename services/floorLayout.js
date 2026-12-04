@@ -98,7 +98,8 @@ function sanitizeLayout(doc) {
     // フロアの id が重なっていたら付け直す
     const seen = new Set();
     floors.forEach((f, i) => {
-        while (seen.has(f.id)) f.id = `${f.id.slice(0, 34)}_${i + 1}`;
+        const base = f.id.slice(0, 30);
+        for (let k = 2; seen.has(f.id); k++) f.id = `${base}_${k}`;
         seen.add(f.id);
     });
     return { floors };

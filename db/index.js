@@ -564,7 +564,7 @@ async function getDailyTotals(hallUrl) {
                                                   THEN (e->>'diff')::numeric END), 0),
                        'plus', COUNT(*) FILTER (WHERE jsonb_typeof(e->'diff') = 'number'
                                                   AND (e->>'diffMissing') IS DISTINCT FROM 'true'
-                                                  AND (e->>'diff')::numeric > 0))
+                                                  AND CASE WHEN jsonb_typeof(e->'diff') = 'number' THEN (e->>'diff')::numeric END > 0))
                      FROM jsonb_array_elements(CASE WHEN jsonb_typeof(c.units_json) = 'array' THEN c.units_json ELSE '[]'::jsonb END) e
                     WHERE (e->>'unitNumber') ~ '^[0-9]+$'
                ),
