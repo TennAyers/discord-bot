@@ -45,7 +45,7 @@ Render のボットは PostgreSQL に保存された分を読むだけにして�
 ```
 Oracle Cloud 東京（無料サーバー）            Render
   scripts/collect.js  ──書き込み──▶  PostgreSQL  ◀──読むだけ──  ボット / Web画面
-  （7:30・9:30・12:30・18:30）
+  （毎時15分）
 ```
 
 ### 設置手順
@@ -62,11 +62,16 @@ Oracle Cloud 東京（無料サーバー）            Render
    ```
    curl -fsSL https://raw.githubusercontent.com/TennAyers/discord-bot/build/scripts/oracle-setup.sh | bash
    ```
-4. 試しに 1 日分: `cd ~/discord-bot && node scripts/collect.js --days 1`
-5. 以後は cron が毎日自動で動きます。ログは `~/collect.log`。ソースを更新したら 3 をもう一度実行。
+4. 試しに前日分だけ: `cd ~/discord-bot && node scripts/collect.js --no-backfill`
+5. 以後は cron が毎時自動で動きます。ログは `~/collect.log`。ソースを更新したら 3 をもう一度実行。
 
 ### 注意
 - **Always Free のサーバーは、7 日間ほとんど使われていないと Oracle に回収されることがあります。**
   アカウントを「従量課金（Pay As You Go）」にアップグレードすると回収の対象外になります（Always Free の範囲内なら 0 円）。
-- 新しく登録したホールは、次の自動取得（または 4 の手動実行）のあとから検索できます。
+- 毎時の実行でやること:
+  1. 登録された全ホールの **前日分**（まだ掲載されていなければ次の実行で）
+  2. 新しく登録されたホールの **過去 1 年分** を 1 回あたり 15 日分ずつ（約 1 日でそろう）。取り終えたホールは以後前日分だけ。
+  - 進み具合は `system_state` テーブルの `minrepo_backfill` に保存。読めない日は 3 回失敗したらあきらめます。
+- オプション: `--no-backfill`（前日分だけ）/ `--chunk 5`（今回の過去分の上限日数）
+- 環境変数 `MINREPO_BACKFILL_DAYS`（過去何日分か、既定 365）/ `MINREPO_BACKFILL_CHUNK`（1 回の上限、既定 15）
 - 環境変数 `MINREPO_FETCH_MODE`: `live`（みんレポへ取りに行く）/ `cache`（DB だけ）。Render では既定 `cache`、それ以外は `live`。
