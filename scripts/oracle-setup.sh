@@ -59,11 +59,15 @@ chmod 600 .env
 
 echo "== 7/7 毎時の自動取得（毎時15分。前日分＋新しいホールの過去1年分を少しずつ。取得済みの日は飛ばすので軽い）"
 CRON_LINE="15 * * * * cd $DIR && /usr/bin/node scripts/collect.js >> $LOG 2>&1; tail -n 5000 $LOG > $LOG.tmp && mv $LOG.tmp $LOG"
-( crontab -l 2>/dev/null | grep -v 'scripts/collect.js' || true; echo "$CRON_LINE" ) | crontab -
-crontab -l | grep collect.js
+# ホールが登録されたらすぐ取り始めるための確認（毎分。Render の合図用 URL を見るだけで、データベースには触れない）
+WATCH_LINE="* * * * * bash $DIR/scripts/check-new-hall.sh >> $LOG 2>&1"
+( crontab -l 2>/dev/null | grep -v -e 'scripts/collect.js' -e 'check-new-hall.sh' || true; echo "$CRON_LINE"; echo "$WATCH_LINE" ) | crontab -
+sudo systemctl restart cron
+crontab -l | grep -e collect.js -e check-new-hall.sh
 
 echo
 echo "設置できました。まず試しに前日分だけ取得してみてください:"
 echo "  cd $DIR && node scripts/collect.js --no-backfill"
 echo "過去1年分は毎時少しずつ（1回15日分）取るので、新しいホールは約1日でそろいます。"
+echo "ホールが登録されると、1〜2 分以内に直近 15 日分の取得が始まります。"
 echo "ログ: $LOG"

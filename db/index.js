@@ -273,7 +273,17 @@ async function getHallById(hallId, discordId) {
     return rows[0] || null;
 }
 
+// ホールが最後に登録・変更された時刻（メモリだけ。再起動で消えるが、その場合も毎時の取得で拾われる）
+let lastHallChangedAt = null;
+const getLastHallChangedAt = () => lastHallChangedAt;
+
 async function addUserHall(discordId, hallName, minrepoUrl) {
+    const hall = await insertUserHall(discordId, hallName, minrepoUrl);
+    lastHallChangedAt = Date.now();
+    return hall;
+}
+
+async function insertUserHall(discordId, hallName, minrepoUrl) {
     const cleanName = String(hallName).trim().slice(0, 80);
     const cleanUrl = normalizeMinrepoUrl(minrepoUrl);
     if (!usePostgres) {
@@ -298,6 +308,7 @@ async function addUserHall(discordId, hallName, minrepoUrl) {
 async function updateUserHall(hallId, discordId, hallName, minrepoUrl) {
     const idNum = parsePositiveInt(hallId);
     if (!idNum) return null;
+    lastHallChangedAt = Date.now();
 
     const cleanName = String(hallName).trim().slice(0, 80);
     const cleanUrl = normalizeMinrepoUrl(minrepoUrl);
@@ -583,6 +594,7 @@ async function getAllDistinctHallUrls() {
 }
 
 module.exports = {
+    getLastHallChangedAt,
     getCollectionStatus,
     initDb,
     isPostgresEnabled: () => usePostgres,

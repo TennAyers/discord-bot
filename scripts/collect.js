@@ -13,6 +13,9 @@
  *   node scripts/collect.js                  いつもの実行（cron から）
  *   node scripts/collect.js --no-backfill    前日分だけ
  *   node scripts/collect.js --chunk 5        今回の過去分の上限日数を変える
+ *   node scripts/collect.js --new-only       まだ一度も取っていないホールだけ（登録直後に check-new-hall.sh から）
+ *
+ * 終了コード: 0 正常 / 1 データベースに接続できない / 2 一部失敗 / 3 別の取得が動いていたので何もしていない
  *
  * 必要な環境変数（.env）: DATABASE_URL（Render の PostgreSQL の External Database URL）
  * 任意: MINREPO_BACKFILL_DAYS（過去何日分か、既定 365）/ MINREPO_BACKFILL_CHUNK（1 回の上限、既定 15）
@@ -40,6 +43,7 @@ const argNum = (name, def) => {
 };
 const CHUNK = Math.max(0, argNum('--chunk', Number(process.env.MINREPO_BACKFILL_CHUNK || 15)));
 const NO_BACKFILL = process.argv.includes('--no-backfill');
+const NEW_ONLY = process.argv.includes('--new-only');
 
 const stamp = () => new Date().toLocaleString('ja-JP', { timeZone: 'Asia/Tokyo' });
 
@@ -118,7 +122,7 @@ async function backfill(hall, articles, st, budget) {
 async function main() {
     if (!acquireLock()) {
         console.log(`[collect ${stamp()}] 前回の取得がまだ動いているので終わります`);
-        return 0;
+        return 3;
     }
     const started = Date.now();
     try {
@@ -131,9 +135,16 @@ async function main() {
         const state = (await db.getSystemState(STATE_KEY)) || {};
         let budget = NO_BACKFILL ? 0 : CHUNK;
         let failed = 0;
-        console.log(`[collect ${stamp()}] ${halls.length}ホール（前日分${budget ? ` ＋ 過去分 最大${budget}日` : ''}）`);
+        const targets = NEW_ONLY
+            ? halls.filter(h => !state[normalizeMinrepoUrl(h.minrepo_url)])
+            : halls;
+        if (NEW_ONLY && targets.length === 0) {
+            console.log(`[collect ${stamp()}] 新しいホールはありません`);
+            return 0;
+        }
+        console.log(`[collect ${stamp()}] ${NEW_ONLY ? '新しいホール ' : ''}${targets.length}ホール（前日分${budget ? ` ＋ 過去分 最大${budget}日` : ''}）`);
 
-        for (const hall of halls) {
+        for (const hall of targets) {
             const key = normalizeMinrepoUrl(hall.minrepo_url);
             const st = state[key] || (state[key] = { complete: false, failed: {}, firstSeenAt: new Date().toISOString() });
             st.failed = st.failed || {};

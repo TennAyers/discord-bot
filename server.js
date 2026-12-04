@@ -119,6 +119,11 @@ app.get('/health', async (req, res) => {
     res.json({ ok: true, postgres: db.isPostgresEnabled(), fetchMode: FETCH_MODE, collection });
 });
 
+// Oracle 側の取得（scripts/check-new-hall.sh）が毎分見る。ホールが登録されると値が変わり、すぐ取得が始まる
+app.get('/api/collector/signal', (req, res) => {
+    res.json({ lastHallAddedAt: db.getLastHallChangedAt() });
+});
+
 app.get('/api/scheduler/status', requireAuth, (req, res) => {
     res.json(getSchedulerStatus());
 });

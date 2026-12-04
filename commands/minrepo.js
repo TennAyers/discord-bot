@@ -110,7 +110,7 @@ module.exports = {
             }
             const hall = await db.addUserHall(interaction.user.id, name, url);
             return interaction.reply({
-                content: `✅ マイホールを登録しました！\n**${hall.hall_name}**\n${hall.minrepo_url}\n\n📥 過去1年分のデータは自動で少しずつ取り込みます（約1日でそろいます）。それまでは取り込めた日の分で分析します。`,
+                content: `✅ マイホールを登録しました！\n**${hall.hall_name}**\n${hall.minrepo_url}\n\n📥 数分以内にデータの取り込みを始めます（10分ほどで直近2週間分）。過去1年分は自動で少しずつ取り込み、約1日でそろいます。`,
                 flags: MessageFlags.Ephemeral
             });
         }
@@ -342,7 +342,7 @@ module.exports = {
 
             const hall = await db.addUserHall(interaction.user.id, name, url);
             await interaction.reply({
-                content: `✅ マイホールを登録しました！（Web画面にも自動同期されます）\n**${hall.hall_name}**\n${hall.minrepo_url}\n\n📥 過去1年分のデータは自動で少しずつ取り込みます（約1日でそろいます）。それまでは取り込めた日の分で分析します。`,
+                content: `✅ マイホールを登録しました！（Web画面にも自動同期されます）\n**${hall.hall_name}**\n${hall.minrepo_url}\n\n📥 数分以内にデータの取り込みを始めます（10分ほどで直近2週間分）。過去1年分は自動で少しずつ取り込み、約1日でそろいます。`,
                 flags: MessageFlags.Ephemeral
             });
             return true;
