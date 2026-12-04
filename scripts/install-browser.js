@@ -11,6 +11,11 @@ if (process.env.SKIP_BROWSER_INSTALL === '1') {
     console.log('[install-browser] SKIP_BROWSER_INSTALL=1 のため Chromium のインストールを省きます');
     process.exit(0);
 }
+// Render はみんレポから空のページしか返されないため取得しない（取得モード cache）。ブラウザも要らない
+if (process.env.RENDER && (process.env.MINREPO_FETCH_MODE || 'cache') === 'cache') {
+    console.log('[install-browser] Render（取得モード cache）のため Chromium のインストールを省きます');
+    process.exit(0);
+}
 
 const path = require('node:path');
 const cli = path.join(path.dirname(require.resolve('playwright/package.json')), 'cli.js');

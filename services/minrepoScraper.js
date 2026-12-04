@@ -19,6 +19,16 @@ const {
 } = require('./minrepoParser');
 
 const REQUEST_INTERVAL_MS = 800;
+
+/**
+ * 取得のしかた
+ *   live  … みんレポから取りに行く（自宅や Oracle Cloud 東京など、みんレポが読める場所）
+ *   cache … みんレポには行かず、データベースにある分だけで答える
+ * みんレポは Render のサーバーには空のページしか返さないため、Render では既定で cache にする
+ * （Render は環境変数 RENDER を自動で付ける）。取得は Oracle Cloud の scripts/collect.js が行う。
+ */
+const FETCH_MODE = (process.env.MINREPO_FETCH_MODE || (process.env.RENDER ? 'cache' : 'live')).toLowerCase();
+const isCacheOnly = () => FETCH_MODE === 'cache';
 // キャッシュの形式。読み方を変えたら上げる（古い形式＝日付ページの十数台だけのキャッシュは取り直す）
 const CACHE_VERSION = 2;
 const MAX_LIST_PAGES = 5;
@@ -279,6 +289,12 @@ async function fetchHallArticleList(hallUrl, limit = 14) {
     if (!isValidMinrepoUrl(hallUrl)) {
         throw new Error('許可されていないURLです（min-repo.com のみ対応）。');
     }
+    if (isCacheOnly()) {
+        // 取得済みの日だけを一覧にする
+        return (await db.getCachedArticles(hallUrl))
+            .slice(0, limit)
+            .map(a => ({ date: a.date, url: a.url, title: a.date }));
+    }
     if (isDayPageUrl(hallUrl)) {
         // 日付ページそのものが登録されている
         const url = hallUrl.split('?')[0];
@@ -412,13 +428,17 @@ const isFreshCache = c => Boolean(c && Array.isArray(c.units_json) && c.units_js
  */
 async function getHallUnitsForDate(hallUrl, targetDate, articleUrl = null, preloadedUnits = null) {
     const cached = await db.getDailyCache(hallUrl, targetDate);
-    if (isFreshCache(cached)) {
+    if (isFreshCache(cached) || (isCacheOnly() && cached && Array.isArray(cached.units_json))) {
         return {
             date: targetDate,
             articleUrl: cached.article_url,
             units: cached.units_json,
             fromCache: true
         };
+    }
+    if (isCacheOnly()) {
+        // まだ取得されていない日（取得は Oracle Cloud 側が毎朝行う）
+        return { date: targetDate, articleUrl: articleUrl || null, units: [], fromCache: false, notCollected: true };
     }
 
     if (preloadedUnits && preloadedUnits.length > 0 && preloadedUnits[0].v === CACHE_VERSION) {
@@ -539,6 +559,10 @@ async function collectHallDataByDateRange(hallUrl, startDate, endDate, maxDays =
  * MINREPO_PROBE_ON_START=0 で行わない。
  */
 async function probeMinrepo(url = 'https://min-repo.com/') {
+    if (isCacheOnly()) {
+        console.log('[minrepo] 取得モード: cache（みんレポには行かず、データベースの分だけで答えます。取得は scripts/collect.js）');
+        return;
+    }
     try {
         const t = Date.now();
         const html = await fetchHtml(url, { diagnose: true });
@@ -556,6 +580,8 @@ async function probeMinrepo(url = 'https://min-repo.com/') {
 }
 
 module.exports = {
+    FETCH_MODE,
+    isCacheOnly,
     probeMinrepo,
     extractDateString,
     parseArticleUnits,

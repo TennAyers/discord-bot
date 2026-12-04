@@ -432,6 +432,30 @@ async function getCachedDates(hallUrl) {
     return rows.map(r => r.target_date);
 }
 
+/**
+ * キャッシュ済みの日付と記事URL（新しい順）。みんレポに直接届かないサーバー（Render）で
+ * 記事一覧の代わりに使う → [{ date, url }]
+ */
+async function getCachedArticles(hallUrl) {
+    const normUrl = normalizeMinrepoUrl(hallUrl);
+    if (!usePostgres) {
+        const byDate = new Map();
+        for (const c of Object.values(localStore.minrepo_daily_cache)) {
+            if (normalizeMinrepoUrl(c.hall_url) === normUrl && !byDate.has(c.target_date)) {
+                byDate.set(c.target_date, { date: c.target_date, url: c.article_url });
+            }
+        }
+        return Array.from(byDate.values()).sort((a, b) => b.date.localeCompare(a.date));
+    }
+    const { rows } = await pool.query(
+        `SELECT DISTINCT ON (target_date) target_date, article_url
+           FROM minrepo_daily_cache WHERE hall_url = $1 OR hall_url = $2
+          ORDER BY target_date DESC`,
+        [normUrl, hallUrl]
+    );
+    return rows.map(r => ({ date: r.target_date, url: r.article_url }));
+}
+
 // ---------------- システム永続状態（スケジューラ最終実行日など） ----------------
 
 async function getSystemState(key) {
@@ -545,6 +569,7 @@ module.exports = {
     getDailyCache,
     saveDailyCache,
     getCachedDates,
+    getCachedArticles,
     getAllDistinctHallUrls,
     getSystemState,
     setSystemState

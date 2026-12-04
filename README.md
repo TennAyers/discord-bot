@@ -36,3 +36,37 @@ Web画面: https://discord-bot-fzv0.onrender.com/
 | `MINREPO_ALLOW_THIRD_PARTY` | `1` でみんレポ以外の読み込みも許す | なし |
 | `BROWSER_CHANNEL` | 手元で試すとき `chrome` などにすると入っている Chrome を使う | なし |
 | `SKIP_BROWSER_INSTALL` | `1` で Chromium のインストールを省く | なし |
+
+## みんレポの取得は Oracle Cloud（東京）で行う
+みんレポは Render のサーバーには空のページしか返しません（データセンターからのアクセスを断っている）。
+そのため **取得は Oracle Cloud 東京の無料サーバーで `scripts/collect.js` を定時実行** し、
+Render のボットは PostgreSQL に保存された分を読むだけにしています（Render では自動で取得モード `cache`）。
+
+```
+Oracle Cloud 東京（無料サーバー）            Render
+  scripts/collect.js  ──書き込み──▶  PostgreSQL  ◀──読むだけ──  ボット / Web画面
+  （7:30・9:30・12:30・18:30）
+```
+
+### 設置手順
+1. Oracle Cloud にログイン → 「コンピュート」→「インスタンス」→「インスタンスの作成」
+   - イメージ: **Ubuntu**（22.04 か 24.04）
+   - シェイプ: **VM.Standard.E2.1.Micro**（Always Free 対象）
+   - 「SSH キー」: 「秘密キーを保存」でダウンロードしておく
+   - 作成後、「パブリック IP アドレス」を控える
+2. パソコンの PowerShell から接続（キーのファイル名・IP は自分のものに）
+   ```
+   ssh -i $HOME\Downloads\ssh-key.key ubuntu@<パブリックIP>
+   ```
+3. サーバーで設置スクリプトを実行（途中で Render の External Database URL を聞かれます）
+   ```
+   curl -fsSL https://raw.githubusercontent.com/TennAyers/discord-bot/build/scripts/oracle-setup.sh | bash
+   ```
+4. 試しに 1 日分: `cd ~/discord-bot && node scripts/collect.js --days 1`
+5. 以後は cron が毎日自動で動きます。ログは `~/collect.log`。ソースを更新したら 3 をもう一度実行。
+
+### 注意
+- **Always Free のサーバーは、7 日間ほとんど使われていないと Oracle に回収されることがあります。**
+  アカウントを「従量課金（Pay As You Go）」にアップグレードすると回収の対象外になります（Always Free の範囲内なら 0 円）。
+- 新しく登録したホールは、次の自動取得（または 4 の手動実行）のあとから検索できます。
+- 環境変数 `MINREPO_FETCH_MODE`: `live`（みんレポへ取りに行く）/ `cache`（DB だけ）。Render では既定 `cache`、それ以外は `live`。

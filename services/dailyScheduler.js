@@ -146,6 +146,11 @@ async function runDailyFetchJob(trigger = 'schedule') {
  */
 async function startDailyScheduler() {
     if (timerId) return;
+    if (require('./minrepoScraper').isCacheOnly()) {
+        // このサーバーからはみんレポに届かないので、取得は Oracle Cloud の scripts/collect.js に任せる
+        console.log('[DailyScheduler] 取得モードが cache のため、このサーバーでの自動取得は行いません（scripts/collect.js が行います）。');
+        return;
+    }
 
     try {
         const saved = await db.getSystemState(STATE_KEY);
