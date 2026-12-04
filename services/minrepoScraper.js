@@ -102,7 +102,7 @@ function extractDateString(text, fallbackYear = null) {
 /**
  * URLからHTMLを普通の fetch で取得する（SSRF防止のため必ずみんレポドメインを検証）
  */
-async function fetchHtml(url) {
+async function fetchHtml(url, { diagnose = false } = {}) {
     if (!isValidMinrepoUrl(url)) {
         throw new Error('許可されていないURLです（min-repo.com のみ対応）。');
     }
@@ -116,6 +116,10 @@ async function fetchHtml(url) {
         signal: AbortSignal.timeout(15000)
     });
     if (!res.ok) {
+        if (diagnose) {
+            const body = await res.text().catch(() => '');
+            console.warn(`[minrepo] HTTP ${res.status}: ${url} 本文="${body.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 200)}"`);
+        }
         throw new Error(`HTTP ${res.status}`);
     }
     if (res.url && !isValidMinrepoUrl(res.url)) {
@@ -233,9 +237,10 @@ const isDayPageUrl = url => /min-repo\.com\/\d{4,}\/?(\?.*)?$/.test(url);
 /** 一覧ページの HTML。普通の fetch で中身が無ければブラウザで開く。 */
 async function fetchListHtml(url) {
     try {
-        const html = await fetchHtml(url);
+        const html = await fetchHtml(url, { diagnose: true });
         if (html.length >= MIN_HTML && html.includes('table_wrap')) return html;
-        console.warn(`[minrepo] 一覧ページが普通の取得では空でした。ブラウザで開きます: ${url}`);
+        const snippet = html.replace(/<script[\s\S]*?<\/script>/g, ' ').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 200);
+        console.warn(`[minrepo] 一覧ページが普通の取得では空でした（${html.length}文字 / 本文="${snippet}"）。ブラウザで開きます: ${url}`);
     } catch (err) {
         if (!isValidMinrepoUrl(url)) throw err;
         console.warn(`[minrepo] 一覧ページの取得に失敗。ブラウザで開きます: ${url} ${err.message}`);
@@ -529,7 +534,29 @@ async function collectHallDataByDateRange(hallUrl, startDate, endDate, maxDays =
     };
 }
 
+/**
+ * 起動時の接続確認（ログに出すだけ）。Render などのサーバーからみんレポが読めるかを調べる。
+ * MINREPO_PROBE_ON_START=0 で行わない。
+ */
+async function probeMinrepo(url = 'https://min-repo.com/') {
+    try {
+        const t = Date.now();
+        const html = await fetchHtml(url, { diagnose: true });
+        const $ = cheerio.load(html);
+        console.log(`[minrepo-probe] 普通の取得: ${html.length}文字 title="${$('title').text().trim().slice(0, 60)}" (${Date.now() - t}ms)`);
+    } catch (err) {
+        console.warn(`[minrepo-probe] 普通の取得に失敗: ${err.message}`);
+    }
+    try {
+        const html = await withBrowser(tab => tab.get(url, { retries: 0 }));
+        console.log(`[minrepo-probe] ブラウザ: ${html.length}文字 title="${cheerio.load(html)('title').text().trim().slice(0, 60)}"`);
+    } catch (err) {
+        console.warn(`[minrepo-probe] ブラウザで失敗: ${err.message}`);
+    }
+}
+
 module.exports = {
+    probeMinrepo,
     extractDateString,
     parseArticleUnits,
     fetchHallArticleList,

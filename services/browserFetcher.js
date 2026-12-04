@@ -50,6 +50,10 @@ const DISMISS_JS = `() => {
     });
 }`;
 
+// みんレポ以外への読み込みを止めるか。空のページが続いたら、そのセッションの間は許す（下の get を参照）
+let allowThirdParty = process.env.MINREPO_ALLOW_THIRD_PARTY === '1';
+const blockedHosts = new Set();    // 直近のページで止めた、みんレポ以外の読み込み先（原因調べ用）
+
 let session = null;          // { browser, context, page }
 let sessionPromise = null;
 let idleTimer = null;
@@ -83,10 +87,13 @@ async function openSession() {
         if (['image', 'media', 'font'].includes(req.resourceType())) return route.abort();
         // 広告などみんレポ以外への読み込みは止める（広告の iframe がメモリを一番使う）。
         // MINREPO_ALLOW_THIRD_PARTY=1 なら止めない（みんレポ側の仕組みが変わって読めなくなったとき用）
-        if (process.env.MINREPO_ALLOW_THIRD_PARTY !== '1') {
+        if (!allowThirdParty) {
             let host = '';
             try { host = new URL(req.url()).hostname; } catch { /* data: など */ }
-            if (host && !/(^|\.)min-repo\.com$/.test(host)) return route.abort();
+            if (host && !/(^|\.)min-repo\.com$/.test(host)) {
+                blockedHosts.add(host);
+                return route.abort();
+            }
         }
         return route.continue();
     });
@@ -122,6 +129,17 @@ async function pause() {
     lastRequestAt = Date.now();
 }
 
+/** 空のページだったときの様子（原因調べ用のログ）。 */
+async function describePage(page, status, html) {
+    let title = '';
+    let text = '';
+    try { title = await page.title(); } catch { /* 読み込み中 */ }
+    try { text = await page.evaluate(() => (document.body ? document.body.innerText : '')); } catch { /* 同上 */ }
+    const snippet = (text || html.replace(/<[^>]+>/g, ' ')).replace(/\s+/g, ' ').trim().slice(0, 200);
+    const blocked = blockedHosts.size ? ` 止めた外部: ${[...blockedHosts].slice(0, 8).join(', ')}` : '';
+    return `[HTTP ${status ?? '?'} / ${html.length}文字 / title="${title}" / 本文="${snippet}"${blocked}]`;
+}
+
 /** 1 つのタブを操作するための道具。withBrowser の中でだけ使う。 */
 function makeTab(page) {
     const waitReady = async ms => {
@@ -144,23 +162,36 @@ function makeTab(page) {
         /** ページを開いて HTML を返す。wantTable なら台番・差枚の表が出るまで待つ。 */
         async get(url, { referer, wantTable = false, retries = 1 } = {}) {
             let html = '';
-            for (let attempt = 0; attempt <= retries; attempt++) {
+            let status = null;
+            for (let attempt = 0; attempt <= retries + 1; attempt++) {
                 await pause();
+                blockedHosts.clear();
                 try {
-                    await page.goto(url, { waitUntil: 'domcontentloaded', timeout: LOAD_TIMEOUT_MS, referer });
+                    const resp = await page.goto(url, { waitUntil: 'domcontentloaded', timeout: LOAD_TIMEOUT_MS, referer });
+                    status = resp ? resp.status() : null;
                 } catch (err) {
                     console.warn(`[browser] 読み込み失敗: ${url} ${err.message}`);
                 }
                 await settle(wantTable);
                 html = await page.content().catch(() => '');
                 if (html.length >= MIN_HTML) break;
+                console.warn(`[browser] 空のページ: ${url} ${await describePage(page, status, html)}`);
+                if (attempt === retries + 1) break;
+                if (!allowThirdParty && blockedHosts.size > 0) {
+                    // 確認の仕組みが外部（Cloudflare など）から読み込まれている可能性。以後は止めずに読み直す
+                    console.warn(`[browser] みんレポ以外の読み込み（${[...blockedHosts].join(', ')}）を許して読み直します`);
+                    allowThirdParty = true;
+                    continue;
+                }
                 if (attempt < retries) {
-                    console.warn(`[browser] 空のページでした。15秒待って読み直します: ${url}`);
+                    console.warn(`[browser] 15秒待って読み直します: ${url}`);
                     await sleep(15_000);
+                } else {
+                    break;
                 }
             }
             if (html.length < MIN_HTML) {
-                const err = new Error(`みんレポが空のページを返しました（${url}）`);
+                const err = new Error(`みんレポが空のページを返しました（${url} / HTTP ${status ?? '?'}）`);
                 err.code = 'EMPTY_PAGE';
                 throw err;
             }

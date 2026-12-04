@@ -593,6 +593,10 @@ app.get('/', (req, res) => {
 
 async function bootstrap() {
     await db.initDb();
+    if (process.env.MINREPO_PROBE_ON_START !== '0') {
+        // みんレポに Render から届くかをログで確かめる（結果を待たない）
+        require('./services/minrepoScraper').probeMinrepo().catch(() => {});
+    }
     await startDailyScheduler();
     app.listen(PORT, () => {
         console.log(`サーバーを開きました (PORT: ${PORT})`);
