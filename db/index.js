@@ -18,6 +18,20 @@ let localStore = {
     nextHallId: 1
 };
 
+/**
+ * 接続文字列から SSL 関連の指定（sslmode など）を外す。SSL は Pool の ssl 設定で行う。
+ * Neon などの URL に付く sslmode=require は pg が警告を出すため。
+ */
+function stripSslParams(dbUrl) {
+    try {
+        const u = new URL(dbUrl);
+        for (const k of ['sslmode', 'channel_binding', 'uselibpqcompat', 'sslrootcert']) u.searchParams.delete(k);
+        return u.toString();
+    } catch {
+        return dbUrl;
+    }
+}
+
 function sleep(ms) {
     return new Promise(resolve => setTimeout(resolve, ms));
 }
@@ -56,7 +70,7 @@ async function initDb() {
 
     const isLocalHost = dbUrl.includes('localhost') || dbUrl.includes('127.0.0.1');
     pool = new Pool({
-        connectionString: dbUrl,
+        connectionString: stripSslParams(dbUrl),
         ssl: isLocalHost ? false : { rejectUnauthorized: false },
         max: 10,
         idleTimeoutMillis: 30000,
@@ -458,6 +472,23 @@ async function getCachedArticles(hallUrl) {
 
 // ---------------- システム永続状態（スケジューラ最終実行日など） ----------------
 
+/**
+ * 取り込み状況（いちばん新しい日付・最後に保存した時刻・保存件数）。ヘルスチェック用
+ */
+async function getCollectionStatus() {
+    if (!usePostgres) {
+        const rows = Object.values(localStore.minrepo_daily_cache);
+        const latestDate = rows.map(r => r.target_date).sort().pop() || null;
+        const lastSavedAt = rows.map(r => r.fetched_at).filter(Boolean).sort().pop() || null;
+        return { latestDate, lastSavedAt, savedDays: rows.length };
+    }
+    const { rows } = await pool.query(
+        'SELECT MAX(target_date) AS latest_date, MAX(fetched_at) AS last_saved_at, COUNT(*)::int AS saved_days FROM minrepo_daily_cache'
+    );
+    const r = rows[0] || {};
+    return { latestDate: r.latest_date || null, lastSavedAt: r.last_saved_at || null, savedDays: r.saved_days || 0 };
+}
+
 async function getSystemState(key) {
     if (!usePostgres) {
         return localStore.system_state?.[key] || null;
@@ -552,6 +583,7 @@ async function getAllDistinctHallUrls() {
 }
 
 module.exports = {
+    getCollectionStatus,
     initDb,
     isPostgresEnabled: () => usePostgres,
     getGuildSettings,

@@ -208,6 +208,14 @@ function createAnalysisResultEmbed(hallName, mode, options, result) {
             `該当台数: **${result.totalMatched}台**（上位${Math.min(result.units.length, 8)}台を表示）`
         );
 
+    if (result.noData) {
+        embed.addFields({
+            name: 'データがまだありません',
+            value: '対象日のデータがまだ取り込まれていません。データは毎時自動で取り込まれます（新しく登録したホールは過去1年分がそろうまで約1日）。しばらくしてからもう一度お試しください。'
+        });
+        return embed;
+    }
+
     if (result.units.length === 0) {
         embed.addFields({
             name: '該当なし',

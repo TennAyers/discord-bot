@@ -8,7 +8,7 @@ const cookieParser = require('cookie-parser');
 const db = require('./db');
 const { isValidMinrepoUrl, parsePositiveInt, isValidDateString } = require('./utils/urlValidator');
 const { getDropdownMachines, ALL_MACHINES } = require('./data/machines');
-const { fetchHallArticleList, collectHallDataByDateRange } = require('./services/minrepoScraper');
+const { fetchHallArticleList, collectHallDataByDateRange, FETCH_MODE, isCacheOnly } = require('./services/minrepoScraper');
 const { analyzeHallHekomi, getAnalyzedUnitsForDate, getHallLayoutSeed } = require('./services/hallAnalyzer');
 const { startDailyScheduler, getSchedulerStatus } = require('./services/dailyScheduler');
 const { client, startBot } = require('./main');
@@ -108,8 +108,15 @@ function getCallbackUrl(req) {
 
 // ---------------- ヘルスチェック＆スケジューラ状態 ----------------
 
-app.get('/health', (req, res) => {
-    res.json({ ok: true, postgres: db.isPostgresEnabled() });
+app.get('/health', async (req, res) => {
+    // collection: Oracle 側の取り込みが動いているかの目安（latestDate が前日なら正常）
+    let collection = null;
+    try {
+        collection = await db.getCollectionStatus();
+    } catch (err) {
+        collection = { error: err.message };
+    }
+    res.json({ ok: true, postgres: db.isPostgresEnabled(), fetchMode: FETCH_MODE, collection });
 });
 
 app.get('/api/scheduler/status', requireAuth, (req, res) => {
@@ -382,7 +389,7 @@ app.get('/api/halls/:id/articles', requireAuth, async (req, res) => {
 
         const dateSet = new Set([...liveArticles.map(a => a.date), ...cachedDates]);
         const dates = Array.from(dateSet).sort().reverse();
-        res.json({ dates, articles: liveArticles.map(a => ({ date: a.date, title: a.title, url: a.url })) });
+        res.json({ dates, cacheOnly: isCacheOnly(), articles: liveArticles.map(a => ({ date: a.date, title: a.title, url: a.url })) });
     } catch (error) {
         console.error('[GET /api/halls/:id/articles]', error);
         res.status(500).json({ error: '記事一覧の取得に失敗しました。しばらく経ってから再試行してください。' });
@@ -470,6 +477,7 @@ app.post('/api/halls/:id/collect', requireAuth, async (req, res) => {
             truncated: result.truncated,
             fetchedNewCount: result.fetchedNewCount,
             cachedCount: result.cachedCount,
+            cacheOnly: isCacheOnly(),
             dates: result.dailyList.map(d => ({ date: d.date, unitCount: d.units.length, fromCache: d.fromCache }))
         });
     } catch (error) {

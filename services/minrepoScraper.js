@@ -437,7 +437,7 @@ async function getHallUnitsForDate(hallUrl, targetDate, articleUrl = null, prelo
         };
     }
     if (isCacheOnly()) {
-        // まだ取得されていない日（取得は Oracle Cloud 側が毎朝行う）
+        // まだ取得されていない日（取得は Oracle Cloud 側の scripts/collect.js が毎時行う）
         return { date: targetDate, articleUrl: articleUrl || null, units: [], fromCache: false, notCollected: true };
     }
 

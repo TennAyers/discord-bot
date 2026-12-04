@@ -349,6 +349,11 @@ function renderAnalyzeResults(data, mode) {
 
   sumBar.innerHTML = `📅 対象期間: <strong>${escapeHtml(dateText)}</strong> ｜ 該当台数: <strong>${Number(data.totalMatched) || 0}台</strong>（上位${data.units.length}台表示）`;
 
+  if (data.noData) {
+    grid.innerHTML = '<div class="card"><p class="muted">対象日のデータがまだ取り込まれていません。データは毎時自動で取り込まれます（新しく登録したホールは過去1年分がそろうまで約1日）。</p></div>';
+    return;
+  }
+
   if (data.units.length === 0) {
     grid.innerHTML = '<div class="card"><p class="muted">条件に一致する台がありませんでした。</p></div>';
     return;
@@ -488,7 +493,7 @@ async function loadAvailableDates(expectedHallId) {
     if (state.activeHall?.id !== hallId) return;
     chips.innerHTML = '';
     if (dates.length === 0) {
-      chips.innerHTML = '<span class="muted">日付一覧が見つかりませんでした。カレンダーから直接日付を指定してください。</span>';
+      chips.innerHTML = '<span class="muted">まだデータが取り込まれていません。データは毎時自動で取り込まれます（新しく登録したホールは過去1年分がそろうまで約1日）。</span>';
       return;
     }
     dates.slice(0, 14).forEach(d => {
@@ -526,7 +531,9 @@ async function loadDailyDataForFloor(dateStr) {
     if (state.activeHall?.id !== hallId || state.floorDate !== dateStr) return;
     state.floorDailyUnits = new Map();
     (data.units || []).forEach(u => state.floorDailyUnits.set(normalizeUnitNum(u.unitNumber), u));
-    $('floorMapStatus').textContent = `${dateStr}: ${state.floorDailyUnits.size}台分のデータを反映しました${data.fromCache ? '（キャッシュ）' : ''}`;
+    $('floorMapStatus').textContent = data.notCollected
+      ? `${dateStr} のデータはまだ取り込まれていません。データは毎時自動で取り込まれます（新しく登録したホールは過去1年分がそろうまで約1日）。`
+      : `${dateStr}: ${state.floorDailyUnits.size}台分のデータを反映しました${data.fromCache ? '（キャッシュ）' : ''}`;
     drawFloorCanvas();
   } catch (err) {
     if (state.activeHall?.id !== hallId || state.floorDate !== dateStr) return;
@@ -1360,7 +1367,13 @@ function bindEvents() {
       });
       if (state.activeHall?.id !== hallId) return;
       const truncNote = res.truncated ? `（全${res.totalMatchedInRange}件中・最新14日分）` : '';
-      $('collectRangeStatus').textContent = `✅ ${res.matchedCount}日分を収集完了${truncNote}（新規:${res.fetchedNewCount} / キャッシュ:${res.cachedCount}）`;
+      if (res.cacheOnly) {
+        $('collectRangeStatus').textContent = res.matchedCount > 0
+          ? `✅ 取り込み済みの ${res.matchedCount}日分を読み込みました${truncNote}（データは毎時自動で取り込まれます（新しく登録したホールは過去1年分がそろうまで約1日））`
+          : `この期間のデータはまだ取り込まれていません。データは毎時自動で取り込まれます（新しく登録したホールは過去1年分がそろうまで約1日）。`;
+      } else {
+        $('collectRangeStatus').textContent = `✅ ${res.matchedCount}日分を収集完了${truncNote}（新規:${res.fetchedNewCount} / キャッシュ:${res.cachedCount}）`;
+      }
       await loadAvailableDates(hallId);
       if (res.dates?.[0]?.date) {
         $('floorDateInput').value = res.dates[0].date;

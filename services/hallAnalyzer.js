@@ -36,10 +36,12 @@ async function analyzeHallHekomi(hallUrl, options = {}) {
     }
 
     if (!dailyList || dailyList.length === 0) {
+        // 対象日のデータがまだ取り込まれていない（Render は保存済みの分だけで答えるため）
         return {
             dates: [],
             totalMatched: 0,
-            units: []
+            units: [],
+            noData: true
         };
     }
 
@@ -177,6 +179,7 @@ async function getAnalyzedUnitsForDate(hallUrl, targetDate) {
         date: dayData.date,
         articleUrl: dayData.articleUrl,
         fromCache: dayData.fromCache,
+        notCollected: !!dayData.notCollected,
         units: analyzedUnits
     };
 }
