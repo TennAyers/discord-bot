@@ -3,8 +3,9 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>みんレポ解析 ＆ フロアヒートマップ</title>
-  <link rel="stylesheet" href="/styles.css?v=20261204" />
+  <title>みんレポ解析 ＆ フロアマップ</title>
+  <link rel="stylesheet" href="/styles.css?v=20261205" />
+  <link rel="stylesheet" href="/floor.css?v=20261205" />
 </head>
 <body>
   <header class="topbar">
@@ -12,7 +13,7 @@
       <span class="brand-icon">🎰</span>
       <div>
         <h1>みんレポ解析＆フロアマップ</h1>
-        <p class="subtitle">へこみ台抽出・小役逆算・設定判別・出玉ヒートマップ</p>
+        <p class="subtitle">へこみ台抽出・小役逆算・設定判別・フロアマップ</p>
       </div>
     </div>
     <div id="authArea" class="auth-area">
@@ -33,7 +34,7 @@
         <li>✅ 前日へこみ台・連日へこみ台の一括解析</li>
         <li>✅ ジャグラーぶどう逆算 ＆ ハナハナベル3パターン逆算</li>
         <li>✅ 機種別設定段階（6段階・5段階・4段階）対応の設定判別スコア</li>
-        <li>✅ フロアマップ画像自動検出 ＆ カレンダー出玉ヒートマップ（新台入替対応）</li>
+        <li>✅ フロアマップ（島・円卓の配置）＆ カレンダーで日ごとの出玉を表示（新台入替対応）</li>
       </ul>
     </div>
   </main>
@@ -81,7 +82,8 @@
 
       <div id="hallWorkspace" class="hidden">
         <div class="workspace-header">
-          <div>
+          <div class="ws-title">
+            <button type="button" id="toggleSidebarBtn" class="btn btn-sm btn-secondary sidebar-toggle">🏠 ホール一覧</button>
             <div class="hall-title-row">
               <h2 id="activeHallTitle">ホール名</h2>
               <span id="activeHallOwnerBadge" class="owner-badge hidden"></span>
@@ -91,7 +93,7 @@
           </div>
           <div class="tabs">
             <button class="tab-btn active" data-tab="analyze">📉 へこみ台解析・設定判別</button>
-            <button class="tab-btn" data-tab="floormap">🗺️ フロアマップ・カレンダー</button>
+            <button class="tab-btn" data-tab="floormap">🗺️ フロアマップ</button>
           </div>
         </div>
 
@@ -163,186 +165,218 @@
           <div id="analyzeResults" class="results-grid"></div>
         </div>
 
-        <!-- タブ2: フロアマップ＆カレンダーヒートマップ -->
+        <!-- タブ2: フロアマップ（デスクトップ版と同じ表示） -->
         <div id="tab-floormap" class="tab-panel">
-          <div class="floormap-toolbar card">
-            <div class="toolbar-row">
-              <div class="calendar-controls">
-                <label class="inline-label">📅 日付選択
-                  <input type="date" id="floorDateInput" />
-                </label>
-                <button id="loadFloorDateBtn" class="btn btn-primary btn-sm">この日のデータを表示</button>
-                <button id="refreshDatesBtn" class="btn btn-secondary btn-sm">取得可能日を更新</button>
+          <section class="fm" id="fmWrapRoot">
+            <header class="floorbar">
+              <div class="seg floors" id="floorTabs" role="tablist" aria-label="フロア" hidden></div>
+              <div class="datestep" role="group" aria-label="日付">
+                <button type="button" class="step" id="prevDay" title="前日（←キー）" aria-label="前日">
+                  <svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg>
+                </button>
+                <button type="button" class="date-face" id="dateBtn" aria-haspopup="dialog" title="カレンダーで日付を選ぶ">
+                  <span class="date-big" id="dateBig">--/--</span>
+                  <span class="date-wd" id="dateWd"></span>
+                  <svg class="cal-ico" viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="15" rx="2"/><path d="M3.5 10h17M8 3v4M16 3v4"/></svg>
+                </button>
+                <button type="button" class="step" id="nextDay" title="翌日（→キー）" aria-label="翌日">
+                  <svg viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></svg>
+                </button>
+                <div class="calpop" id="calPop" hidden role="dialog" aria-label="日付を選ぶ">
+                  <div class="cal-head">
+                    <button type="button" class="step" id="calPrev" aria-label="前の月"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button>
+                    <strong id="calTitle"></strong>
+                    <button type="button" class="step" id="calNext" aria-label="次の月"><svg viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></svg></button>
+                  </div>
+                  <div class="cal-wd"><span class="sun">日</span><span>月</span><span>火</span><span>水</span><span>木</span><span>金</span><span class="sat">土</span></div>
+                  <div class="cal-grid" id="calGrid"></div>
+                  <p class="cal-note">数字はその日のお店全体の総差枚（データがある日だけ選べます）</p>
+                  <button type="button" class="btn block cal-close" id="calClose">閉じる</button>
+                </div>
               </div>
-              <div class="mode-switch">
-                <button id="viewModeBtn" class="btn btn-sm btn-primary">👁️ 閲覧モード</button>
-                <button id="editModeBtn" class="btn btn-sm btn-secondary">✏️ レイアウト編集モード</button>
+              <dl class="daystats" id="dayStats"></dl>
+              <div class="grow"></div>
+              <div class="seg showmode" id="showMode" role="radiogroup" aria-label="台の表示">
+                <button type="button" role="radio" data-mode="both" aria-checked="true">機種と差枚</button>
+                <button type="button" role="radio" data-mode="name" aria-checked="false">機種名</button>
+                <button type="button" role="radio" data-mode="diff" aria-checked="false">差枚</button>
               </div>
-            </div>
+              <button type="button" class="btn" id="editToggle" aria-pressed="false" hidden><svg viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16v4z"/></svg><span>配置を編集</span></button>
+            </header>
 
-            <!-- 指定期間一括データ収集バー -->
-            <div class="collect-range-bar">
-              <span class="tool-label">📥 期間データ収集:</span>
-              <input type="date" id="collectStartDate" />
-              <span>〜</span>
-              <input type="date" id="collectEndDate" />
-              <button id="collectRangeBtn" class="btn btn-sm btn-primary">みんレポから一括収集（最大14日）</button>
-              <span id="collectRangeStatus" class="status-text"></span>
-            </div>
+            <div class="legend" id="legend"></div>
 
-            <div id="availableDatesBar" class="date-chips"></div>
+            <div class="floorwrap" id="floorWrap">
+              <svg id="floor" class="floor" aria-label="フロアマップ"><g id="world"></g></svg>
 
-            <!-- 編集モード専用ツール -->
-            <div id="floorEditorTools" class="editor-tools hidden">
-              <div class="editor-group">
-                <label class="btn btn-sm btn-secondary file-btn">
-                  🖼️ フロア画像を読込
-                  <input type="file" id="floorImageInput" accept="image/*" hidden />
-                </label>
-                <label class="inline-label" title="値が低いほど薄い枠線まで検出します">枠線感度
-                  <input type="range" id="detectThreshold" min="10" max="70" value="28" />
-                  <span id="detectThresholdVal" class="muted">28 (低=敏感)</span>
-                </label>
-                <button id="fetchSeedBtn" class="btn btn-sm btn-primary" title="みんレポから最新全台データ・機種ブロックを取得">📥 最新全台データ取得</button>
-                <button id="autoDetectBtn" class="btn btn-sm btn-warning">✨ 全データ取得＆自動検出</button>
-                <button id="undoFloorBtn" class="btn btn-sm btn-secondary" title="直前の編集を取り消す">↩️ 元に戻す</button>
-                <button id="saveFloorMapBtn" class="btn btn-sm btn-success">💾 マップをDB保存</button>
-                <span class="toolbar-spacer"></span>
-                <button id="clearSlotsBtn" class="btn btn-sm btn-danger">🗑️ 全枠クリア</button>
+              <div class="edittools" id="editTools" hidden>
+                <div class="et-head">
+                  <strong>配置の編集</strong>
+                  <span class="unsaved" id="unsaved" hidden>未保存</span>
+                  <button type="button" class="icon et-collapse" id="etCollapse" aria-label="編集メニューをたたむ・広げる" title="たたむ・広げる">▾</button>
+                </div>
+                <div class="et-body">
+                  <div class="seg editmode" id="editMode" role="radiogroup" aria-label="操作の切り替え">
+                    <button type="button" role="radio" data-t="select" aria-checked="true" title="台を選ぶ・動かす">台を選ぶ</button>
+                    <button type="button" role="radio" data-t="pan" aria-checked="false" title="ドラッグで画面を動かす（Hキー）">画面移動</button>
+                    <button type="button" role="radio" data-t="shape" aria-checked="false" title="島の形を選ぶ・動かす・大きさを変える（Jキー）">島の形</button>
+                  </div>
+                  <div class="et-group et-save">
+                    <div class="row2">
+                      <button type="button" class="btn" id="undoBtn" title="Ctrl+Z">元に戻す</button>
+                      <button type="button" class="btn primary" id="saveBtn" title="Ctrl+S">保存</button>
+                    </div>
+                  </div>
+                  <label class="slider cellsize2">マスの大きさ <input type="range" id="cellScale2" min="0.4" max="2.5" step="0.05" value="1"></label>
+                  <div class="et-group">
+                    <h3>台を作る</h3>
+                    <button type="button" class="btn block primary-soft" id="autoArrange" title="みんレポのデータの機種ごとに、島に並べ直す">データから自動で並べる</button>
+                    <button type="button" class="btn block" id="addIsland">島・円卓を追加</button>
+                    <button type="button" class="btn block" id="addUnplaced">未配置の台を追加 <b id="unplacedCount"></b></button>
+                    <button type="button" class="btn block" id="addBlank" title="柱や使えない台の場所。番号を振るときは飛ばされます">空白マス（柱・使えない台）を追加</button>
+                    <button type="button" class="btn block" id="addLabel">文字を追加</button>
+                  </div>
+                  <div class="et-group">
+                    <h3>台番号を振り直す</h3>
+                    <button type="button" class="btn block primary-soft" id="rangeNum">始点と終点を選んで番号を振る</button>
+                    <p class="et-mini">機種を選ぶと、その機種の実際の台番号を順番に入れます。新台入替で番号が変わったときに。</p>
+                  </div>
+                  <div class="et-group">
+                    <h3>選んだ台 <span id="selCount" class="muted"></span></h3>
+                    <div class="row3">
+                      <button type="button" class="btn small" id="selAll" title="Ctrl+A">すべて選ぶ</button>
+                      <button type="button" class="btn small" id="copySel" title="Ctrl+C">コピー</button>
+                      <button type="button" class="btn small" id="pasteSel" title="Ctrl+V">貼り付け</button>
+                    </div>
+                    <button type="button" class="btn block" id="sortSel" title="選んだ台の番号を、並びどおり小さい順に並べ直す（円卓・弧は円に沿って）">並び順を整える</button>
+                    <div class="row2">
+                      <button type="button" class="btn" id="shiftNums">番号をずらす</button>
+                      <button type="button" class="btn" id="renumber">連番にする</button>
+                    </div>
+                    <div class="row2">
+                      <button type="button" class="btn" id="blankSel" title="選んだ台を柱・使えない台にする">空白にする</button>
+                      <button type="button" class="btn" id="insertBlank" title="選んだ1台の場所を空白にして、後ろの番号を1台ずつ送る">空白を入れて送る</button>
+                    </div>
+                    <div class="row2">
+                      <button type="button" class="btn" id="rotL" title="左に回す（円卓は1台分ずつ）">↺ 左に回す</button>
+                      <button type="button" class="btn" id="rotR" title="右に回す（円卓は1台分ずつ）">右に回す ↻</button>
+                    </div>
+                    <button type="button" class="btn block danger" id="delSel">削除</button>
+                    <p class="et-mini">パソコンでは、台を右クリックするとメニューが出ます。Alt＋クリックで、その島の台をすべて選べます。</p>
+                  </div>
+                  <div class="et-group">
+                    <h3>島の形</h3>
+                    <p class="et-mini">上の「島の形」で、島をタップして選び、ドラッグで動かす・丸をドラッグで大きさを変える。何もない所をドラッグすると四角の島を描けます。</p>
+                    <div class="row2">
+                      <button type="button" class="btn" id="addRectShape">四角を追加</button>
+                      <button type="button" class="btn" id="addRingShape">円卓を追加</button>
+                    </div>
+                    <div class="row3">
+                      <button type="button" class="btn small" id="dupShape">複製</button>
+                      <button type="button" class="btn small" id="rotShape" title="四角は90°、弧は15°ずつ">回す</button>
+                      <button type="button" class="btn small danger" id="delShape" title="Deleteキー">削除</button>
+                    </div>
+                    <label class="check"><input type="checkbox" id="shapeWithCells" checked> 中の台も一緒に動かす</label>
+                    <label class="check"><input type="checkbox" id="autoFit" checked> 台を島の形に自動でそろえる</label>
+                    <div class="row2">
+                      <button type="button" class="btn" id="fitSel" title="選んだ島（または選んだ台がある島）の台を、まっすぐ等間隔にそろえる">この島をそろえる</button>
+                      <button type="button" class="btn primary-soft" id="fitAll" title="すべての島の台を、島の形に合わせてそろえる">すべてそろえる</button>
+                    </div>
+                    <div class="row2">
+                      <button type="button" class="btn" id="remakeShapes" title="台の並びから島の形を作り直す">すべて作り直す</button>
+                      <button type="button" class="btn" id="clearShapes">すべて消す</button>
+                    </div>
+                  </div>
+                  <div class="et-group">
+                    <h3>背景のマップ画像</h3>
+                    <div class="row2">
+                      <label class="btn filebtn">画像を選ぶ<input type="file" id="bgFile" accept="image/png,image/jpeg,image/webp" hidden></label>
+                      <button type="button" class="btn" id="clearBg">外す</button>
+                    </div>
+                    <label class="check"><input type="checkbox" id="moveBg"> 画像をドラッグで動かす</label>
+                    <label class="slider">大きさ <input type="range" id="bgScale" min="-1.5" max="3" step="0.01"></label>
+                    <label class="slider">濃さ <input type="range" id="bgAlpha" min="0" max="1" step="0.05"></label>
+                  </div>
+                  <div class="et-group">
+                    <h3>フロア</h3>
+                    <div class="row2">
+                      <button type="button" class="btn" id="renameFloor">名前を変える</button>
+                      <button type="button" class="btn danger" id="delFloor" title="今のフロアを削除">削除</button>
+                    </div>
+                    <p class="et-mini">上の「＋ フロア」で、2F などを追加できます。</p>
+                  </div>
+                  <div class="et-group">
+                    <h3>配置のファイル</h3>
+                    <div class="row2">
+                      <label class="btn filebtn" title="デスクトップ版の floor_layouts フォルダの .json も読み込めます">読み込む<input type="file" id="importFile" accept=".json,application/json" hidden></label>
+                      <button type="button" class="btn" id="exportJson">書き出す</button>
+                    </div>
+                    <button type="button" class="btn block" id="resetLayout">保存した配置（初期配置）に戻す</button>
+                  </div>
+                  <p class="et-help">台をドラッグで移動、台どうしを重ねると入れ替え。空いている所をドラッグで範囲選択（Shiftで追加）。ダブルクリックで番号を変更。矢印キーで少しずつ動かす。スマホでは2本指で拡大・移動、台をタップで選ぶ・外す。</p>
+                </div>
               </div>
 
-              <!-- 手動編集ツール切替 -->
-              <div class="editor-subtools">
-                <span class="tool-label">編集ツール:</span>
-                <button type="button" class="btn btn-sm tool-btn active" data-tool="add">➕ 島・台を追加</button>
-                <button type="button" class="btn btn-sm tool-btn" data-tool="quad">🔵 4点円卓・変形島</button>
-                <button type="button" class="btn btn-sm tool-btn" data-tool="roi">📐 スロット検出範囲</button>
-                <button type="button" class="btn btn-sm tool-btn" data-tool="move">✋ 移動・リサイズ</button>
-                <button type="button" class="btn btn-sm tool-btn" data-tool="swap">🔁 台の入れ替え</button>
-                <button type="button" class="btn btn-sm tool-btn" data-tool="delete">🗑️ クリックで削除</button>
-                <label class="inline-label move-group-toggle">
-                  <input type="checkbox" id="moveIslandTogether" /> 島ごと一括移動
-                </label>
+              <div class="selbar" id="editSelBar" hidden>
+                <span class="n"></span>
+                <button type="button" class="btn small" id="selMenuBtn">操作 ▴</button>
+                <button type="button" class="btn small" id="selClear">選択を外す</button>
               </div>
 
-              <p id="editorHintText" class="hint-text">
-                💡 【島・台を追加】画像上をドラッグして島（長方形・L字・コの字・1台）を配置できます。自動検出前に「📐 スロット検出範囲」でスロットエリアだけ囲むと高精度に検出できます。
-              </p>
-            </div>
+              <div class="mapctl">
+                <button type="button" class="icon" id="zoomOut" aria-label="縮小">−</button>
+                <span id="zoomPct">100%</span>
+                <button type="button" class="icon" id="zoomIn" aria-label="拡大">＋</button>
+                <button type="button" class="btn small" id="zoomFit">全体</button>
+                <button type="button" class="icon" id="fullBtn" aria-pressed="false" title="全画面で表示" aria-label="全画面"><svg viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
+                <details class="mapopts">
+                  <summary>表示</summary>
+                  <div class="mapopts-body">
+                    <label class="check small"><input type="checkbox" id="showShapes" checked> 島の形</label>
+                    <label class="check small"><input type="checkbox" id="showBg"> 背景のマップ画像</label>
+                    <label class="slider small cellsize">マス <input type="range" id="cellScale" min="0.4" max="2.5" step="0.05" value="1"></label>
+                  </div>
+                </details>
+              </div>
 
-            <!-- ヒートマップ凡例 -->
-            <div class="legend-bar">
-              <span>差枚色分け:</span>
-              <span class="legend-item"><i style="background:#ef4444"></i>+3000以上</span>
-              <span class="legend-item"><i style="background:#f97316"></i>+1000〜</span>
-              <span class="legend-item"><i style="background:#facc15"></i>+1〜</span>
-              <span class="legend-item"><i style="background:#94a3b8"></i>±0</span>
-              <span class="legend-item"><i style="background:#60a5fa"></i>-1〜-999</span>
-              <span class="legend-item"><i style="background:#2563eb"></i>-1000〜</span>
-              <span class="legend-item"><i style="background:#1e3a8a"></i>-3000以下</span>
-              <span class="legend-item"><i style="background:#4b5563"></i>データなし</span>
-            </div>
-          </div>
+              <aside class="detail" id="detail" hidden>
+                <button type="button" class="close" id="detailClose" aria-label="閉じる">×</button>
+                <div class="d-head"><span class="d-num" id="dNum"></span><span class="d-date" id="dDate"></span></div>
+                <div class="d-model" id="dModel"></div>
+                <div class="d-changed" id="dChanged" hidden></div>
+                <div class="d-diff" id="dDiff"></div>
+                <dl class="d-meta" id="dMeta"></dl>
+                <div id="dAnalysis"></div>
+                <h4>この台の最近の差枚</h4>
+                <div class="hist" id="dHist"></div>
+                <button type="button" class="btn block" id="dHilite">同じ機種の台を強調</button>
+              </aside>
 
-          <div class="floormap-workspace">
-            <div class="canvas-wrapper card">
-              <canvas id="floorCanvas" width="900" height="600"></canvas>
-              <div id="floorMapStatus" class="status-text"></div>
+              <div class="fm-status" id="fmStatus" hidden></div>
+              <div class="empty" id="floorEmpty" hidden></div>
+              <div class="tip" id="tip" hidden></div>
+              <div class="ctxmenu" id="ctxmenu" hidden></div>
             </div>
-            <div id="slotDetailPanel" class="detail-panel card">
-              <h3>台の詳細</h3>
-              <p class="muted">フロアマップ上の台枠をクリックすると、選択日の機種名・差枚・BB/RB・小役逆算・設定判別が表示されます。</p>
-            </div>
-          </div>
+          </section>
         </div>
       </div>
     </section>
   </div>
 
-  <!-- 島ブロック連番割当モーダル -->
-  <div id="islandModal" class="modal hidden">
-    <div class="modal-content card">
-      <h3>島ブロックの形状・台番割当</h3>
-      <label>島の形状
-        <select id="islandShape">
-          <option value="rect">長方形（通常・両面島）</option>
-          <option value="l_tl">L字型（左・上）</option>
-          <option value="l_tr">L字型（右・上）</option>
-          <option value="l_bl">L字型（左・下）</option>
-          <option value="l_br">L字型（右・下）</option>
-          <option value="u_top">コの字型（上開き）</option>
-          <option value="u_bottom">コの字型（下開き）</option>
-          <option value="single">1台のみ配置</option>
-        </select>
-      </label>
-      <label>みんレポ取得済み機種ブロックから自動入力（任意）
-        <select id="islandSeedBlock">
-          <option value="">-- 手動で台番・台数を指定 --</option>
-        </select>
-      </label>
-      <label>開始台番
-        <input type="number" id="islandStartUnit" value="1" min="1" />
-      </label>
-      <label>横方向の台数（列）
-        <input type="number" id="islandCols" value="5" min="1" max="50" />
-      </label>
-      <label>縦方向の段数（行：両面島なら2）
-        <input type="number" id="islandRows" value="2" min="1" max="20" />
-      </label>
-      <label>連番の方向
-        <select id="islandOrder">
-          <option value="ltr">左→右（昇順）</option>
-          <option value="rtl">右→左（降順）</option>
-          <option value="ttb">上→下（昇順）</option>
-          <option value="snake">蛇行（上段左→右・下段右→左）</option>
-        </select>
-      </label>
-      <div class="form-actions">
-        <button id="confirmIslandBtn" class="btn btn-primary btn-sm">配置する</button>
-        <button id="cancelIslandBtn" class="btn btn-secondary btn-sm">キャンセル</button>
+  <!-- フロアマップのダイアログ・お知らせ -->
+  <div class="fm fm-modal" id="fmModal" hidden>
+    <form class="dialog" id="fmDialog" method="dialog">
+      <h2 id="dlgTitle"></h2>
+      <div id="dlgBody"></div>
+      <div class="dlg-actions">
+        <button type="button" class="btn" id="dlgCancel">キャンセル</button>
+        <button type="submit" class="btn primary" id="dlgOk">OK</button>
       </div>
-    </div>
+    </form>
   </div>
+  <div class="fm-toast" id="fmToast" role="status" aria-live="polite"></div>
 
-  <!-- 4頂点クリック（円卓・変形島）配置モーダル -->
-  <div id="quadModal" class="modal hidden">
-    <div class="modal-content card">
-      <h3>🔵 4頂点（円卓・変形島）の配置</h3>
-      <p class="muted" style="margin:0; font-size:0.78rem;">※4点四角形グリッドは「左上→右上→右下→左下」の時計回り順で頂点指定してください。</p>
-      <label>配置タイプ
-        <select id="quadMode">
-          <option value="circle">円卓（楕円の外周に沿って配置）</option>
-          <option value="quad_grid">4点四角形（斜め・台形島グリッド）</option>
-        </select>
-      </label>
-      <label>みんレポ取得済み機種ブロックから自動入力（任意）
-        <select id="quadSeedBlock">
-          <option value="">-- 手動で台番・台数を指定 --</option>
-        </select>
-      </label>
-      <label>開始台番
-        <input type="number" id="quadStartUnit" value="1" min="1" />
-      </label>
-      <label id="quadCountWrap">台数（円卓の合計台数）
-        <input type="number" id="quadCount" value="10" min="2" max="60" />
-      </label>
-      <div id="quadGridWrap" class="slot-edit-grid hidden">
-        <label>列数 (横) <input type="number" id="quadCols" value="5" min="1" max="30" /></label>
-        <label>行数 (縦) <input type="number" id="quadRows" value="2" min="1" max="15" /></label>
-      </div>
-      <label>並び方向
-        <select id="quadDirection">
-          <option value="cw">時計回り / 左→右</option>
-          <option value="ccw">反時計回り / 右→左</option>
-        </select>
-      </label>
-      <div class="form-actions">
-        <button id="confirmQuadBtn" class="btn btn-primary btn-sm">配置する</button>
-        <button id="cancelQuadBtn" class="btn btn-secondary btn-sm">キャンセル</button>
-      </div>
-    </div>
-  </div>
-
-  <script src="/app.js?v=20261204"></script>
+  <script src="/floor.js?v=20261205"></script>
+  <script src="/app.js?v=20261205"></script>
 </body>
 </html>

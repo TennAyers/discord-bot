@@ -11,6 +11,8 @@ const { getDropdownMachines, ALL_MACHINES } = require('./data/machines');
 const { fetchHallArticleList, collectHallDataByDateRange, FETCH_MODE, isCacheOnly } = require('./services/minrepoScraper');
 const { analyzeHallHekomi, getAnalyzedUnitsForDate, getHallLayoutSeed } = require('./services/hallAnalyzer');
 const { startDailyScheduler, getSchedulerStatus } = require('./services/dailyScheduler');
+const { calcPayoutRate } = require('./services/slotCalculator');
+const floorLayout = require('./services/floorLayout');
 const { client, startBot } = require('./main');
 
 // /collect のユーザー単位レート制限（30秒クールダウン）
@@ -594,6 +596,162 @@ app.put('/api/halls/:id/floormap', requireAuth, async (req, res) => {
     } catch (error) {
         console.error('[PUT /api/halls/:id/floormap]', error);
         res.status(500).json({ error: 'フロアマップ保存に失敗しました。' });
+    }
+});
+
+// ---------------- フロアマップ（デスクトップ版と同じ方式） ----------------
+
+// カレンダー用の日ごとの集計は重いので、ホールごとに少しのあいだ覚えておく（取り込みは毎時なので十分）
+const totalsCache = new Map();
+const TOTALS_TTL_MS = 5 * 60 * 1000;
+async function getTotalsCached(hallUrl) {
+    const hit = totalsCache.get(hallUrl);
+    if (hit && Date.now() - hit.at < TOTALS_TTL_MS) return hit.totals;
+    const totals = await db.getDailyTotals(hallUrl);
+    totalsCache.set(hallUrl, { at: Date.now(), totals });
+    if (totalsCache.size > 200) totalsCache.delete(totalsCache.keys().next().value);
+    return totals;
+}
+
+async function hallForRead(req, res) {
+    const hallId = parsePositiveInt(req.params.id);
+    if (!hallId) { res.status(400).json({ error: '無効なホールIDです。' }); return null; }
+    const hall = await db.getHallById(hallId);
+    if (!hall) { res.status(404).json({ error: 'ホールが見つかりません。' }); return null; }
+    return hall;
+}
+
+const unitDiff = u => (u && u.diffMissing !== true && typeof u.diff === 'number' && Number.isFinite(u.diff) ? u.diff : null);
+
+// 配置・背景画像・データのある日（とカレンダー用の集計）をまとめて返す
+app.get('/api/halls/:id/floor', requireAuth, async (req, res) => {
+    try {
+        const hall = await hallForRead(req, res);
+        if (!hall) return;
+        const row = await db.getFloorLayout(hall.id);
+        let doc = row?.layout_json || null;
+        let source = doc ? 'saved' : null;
+        if (!doc) { doc = floorLayout.findPreset(hall.hall_name); if (doc) source = 'preset'; }
+        if (!doc && row?.slots_json?.length) { doc = floorLayout.slotsToLayout(row.slots_json); if (doc) source = 'old'; }
+        if (!doc) { doc = floorLayout.emptyLayout(); source = 'empty'; }
+
+        const images = {};
+        for (const fl of doc.floors) {
+            const url = row?.images_json?.[fl.id] || fl.background?.src || null;
+            if (url) images[fl.id] = { url, w: fl.background?.w || 0, h: fl.background?.h || 0 };
+        }
+        const totals = await getTotalsCached(hall.minrepo_url);
+        const dates = Object.keys(totals).sort().reverse();
+        res.json({
+            isOwner: hall.discord_id === req.user.discord_id,
+            source,
+            doc,
+            images,
+            dates,
+            totals,
+            cell: [floorLayout.CELL_W, floorLayout.CELL_H]
+        });
+    } catch (error) {
+        console.error('[GET /api/halls/:id/floor]', error);
+        res.status(500).json({ error: 'フロアマップの読み込みに失敗しました。' });
+    }
+});
+
+// その日の台ごとのデータ。前のデータ日と機種が違う台は入替として印を付ける
+app.get('/api/halls/:id/floor/day', requireAuth, async (req, res) => {
+    try {
+        const hall = await hallForRead(req, res);
+        if (!hall) return;
+        const date = String(req.query.date || '').trim();
+        if (!isValidDateString(date)) return res.status(400).json({ error: 'date は YYYY-MM-DD 形式で指定してください。' });
+
+        const totals = await getTotalsCached(hall.minrepo_url);
+        const older = Object.keys(totals).filter(d => d < date).sort().reverse();
+        const prevDate = older[0] || null;
+        const [cur, prev] = await Promise.all([
+            db.getDailyCache(hall.minrepo_url, date),
+            prevDate ? db.getDailyCache(hall.minrepo_url, prevDate) : null
+        ]);
+        const prevModel = new Map((prev?.units_json || []).map(u => [String(u.unitNumber), u.machineName]));
+        const units = {};
+        for (const u of cur?.units_json || []) {
+            const n = String(u.unitNumber);
+            if (!/^\d+$/.test(n)) continue;
+            const d = unitDiff(u);
+            const g = Number.isFinite(Number(u.games)) ? Number(u.games) : null;
+            const pm = prevModel.get(n);
+            const rate = d !== null && g ? calcPayoutRate(g, d) : null;
+            units[n] = {
+                m: u.machineName || '',
+                d,
+                g,
+                r: rate === null ? '' : `${rate.toFixed(1)}%`,
+                bb: u.bb ?? null,
+                rb: u.rb ?? null,
+                prev: pm && pm !== u.machineName ? pm : null,
+                new: prevModel.size > 0 && !prevModel.has(n)
+            };
+        }
+        res.json({ date, prevDate, units });
+    } catch (error) {
+        console.error('[GET /api/halls/:id/floor/day]', error);
+        res.status(500).json({ error: 'その日のデータの読み込みに失敗しました。' });
+    }
+});
+
+// ある台の最近の機種と差枚（台の詳細のグラフ用）
+app.get('/api/halls/:id/floor/history', requireAuth, async (req, res) => {
+    try {
+        const hall = await hallForRead(req, res);
+        if (!hall) return;
+        const num = String(req.query.num || '').trim();
+        const date = String(req.query.date || '').trim();
+        if (!/^\d{1,6}$/.test(num) || !isValidDateString(date)) return res.status(400).json({ error: '台番号か日付が正しくありません。' });
+        res.json({ history: await db.getUnitHistory(hall.minrepo_url, num, date, req.query.n || 10) });
+    } catch (error) {
+        console.error('[GET /api/halls/:id/floor/history]', error);
+        res.status(500).json({ error: '台の履歴の読み込みに失敗しました。' });
+    }
+});
+
+// 配置を保存（ホールを登録した本人だけ）
+app.put('/api/halls/:id/floor', requireAuth, async (req, res) => {
+    try {
+        const hallId = parsePositiveInt(req.params.id);
+        if (!hallId) return res.status(400).json({ error: '無効なホールIDです。' });
+        const hall = await db.getHallById(hallId, req.user.discord_id);
+        if (!hall) return res.status(404).json({ error: 'ホールが見つかりません（配置を変えられるのは登録した本人だけです）。' });
+        const doc = floorLayout.sanitizeLayout(req.body?.doc);
+        if (!doc) return res.status(400).json({ error: '配置のデータが正しくありません。' });
+        await db.saveFloorLayout(hall.id, doc);
+        res.json({ ok: true, doc });
+    } catch (error) {
+        console.error('[PUT /api/halls/:id/floor]', error);
+        res.status(500).json({ error: '配置の保存に失敗しました。' });
+    }
+});
+
+// フロアの背景画像を保存・削除（ホールを登録した本人だけ）
+app.put('/api/halls/:id/floor/image', requireAuth, async (req, res) => {
+    try {
+        const hallId = parsePositiveInt(req.params.id);
+        if (!hallId) return res.status(400).json({ error: '無効なホールIDです。' });
+        const hall = await db.getHallById(hallId, req.user.discord_id);
+        if (!hall) return res.status(404).json({ error: 'ホールが見つかりません（配置を変えられるのは登録した本人だけです）。' });
+        const floorId = String(req.body?.floorId || '').replace(/[^\w-]/g, '').slice(0, 40);
+        if (!floorId) return res.status(400).json({ error: 'フロアが指定されていません。' });
+        const data = req.body?.image_data ?? null;
+        if (data !== null) {
+            if (typeof data !== 'string' || !/^data:image\/(png|jpeg|webp);base64,/i.test(data)) {
+                return res.status(400).json({ error: '画像の形式が正しくありません（PNG・JPEG・WebP）。' });
+            }
+            if (data.length > 6 * 1024 * 1024) return res.status(413).json({ error: '画像が大きすぎます。' });
+        }
+        await db.saveFloorImage(hall.id, floorId, data);
+        res.json({ ok: true });
+    } catch (error) {
+        console.error('[PUT /api/halls/:id/floor/image]', error);
+        res.status(500).json({ error: '画像の保存に失敗しました。' });
     }
 });
 

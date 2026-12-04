@@ -161,6 +161,14 @@ async function initDb() {
         );
     `);
 
+    // フロアマップ（デスクトップ版と同じ形式の台の配置）と、フロアごとの背景画像
+    await pool.query(`
+        ALTER TABLE hall_floor_maps ADD COLUMN IF NOT EXISTS layout_json JSONB;
+    `);
+    await pool.query(`
+        ALTER TABLE hall_floor_maps ADD COLUMN IF NOT EXISTS images_json JSONB NOT NULL DEFAULT '{}'::jsonb;
+    `);
+
     await pool.query(`
         CREATE TABLE IF NOT EXISTS system_state (
             key TEXT PRIMARY KEY,
@@ -400,6 +408,146 @@ async function saveFloorMap(hallId, { image_data, image_width, image_height, slo
     return rows[0];
 }
 
+// ---------------- フロアマップ（台の配置） ----------------
+// layout_json: { floors: [{ id, name, cells: [{num, x, y} | {blank, x, y}], labels, shapes, background }] }
+// images_json: { フロアid: "data:image/...;base64,..." }（利用者が読み込んだ背景画像）
+
+async function getFloorLayout(hallId) {
+    const idNum = parsePositiveInt(hallId);
+    if (!idNum) return null;
+    if (!usePostgres) {
+        const r = localStore.hall_floor_maps[idNum];
+        return r ? { layout_json: r.layout_json || null, images_json: r.images_json || {}, slots_json: r.slots_json || [] } : null;
+    }
+    const { rows } = await pool.query(
+        'SELECT layout_json, images_json, slots_json FROM hall_floor_maps WHERE hall_id = $1',
+        [idNum]
+    );
+    return rows[0] || null;
+}
+
+async function saveFloorLayout(hallId, layout) {
+    const idNum = parsePositiveInt(hallId);
+    if (!idNum) return null;
+    if (!usePostgres) {
+        const prev = localStore.hall_floor_maps[idNum] || { hall_id: idNum, slots_json: [], images_json: {} };
+        localStore.hall_floor_maps[idNum] = { ...prev, layout_json: layout, updated_at: new Date().toISOString() };
+        saveLocalStore();
+        return true;
+    }
+    await pool.query(`
+        INSERT INTO hall_floor_maps (hall_id, layout_json, updated_at)
+        VALUES ($1, $2::jsonb, NOW())
+        ON CONFLICT (hall_id) DO UPDATE SET layout_json = EXCLUDED.layout_json, updated_at = NOW()
+    `, [idNum, JSON.stringify(layout)]);
+    return true;
+}
+
+/** フロア1つ分の背景画像を保存する（dataUrl が null なら消す） */
+async function saveFloorImage(hallId, floorId, dataUrl) {
+    const idNum = parsePositiveInt(hallId);
+    if (!idNum) return null;
+    const key = String(floorId);
+    if (!usePostgres) {
+        const prev = localStore.hall_floor_maps[idNum] || { hall_id: idNum, slots_json: [], images_json: {} };
+        const images = { ...(prev.images_json || {}) };
+        if (dataUrl) images[key] = dataUrl; else delete images[key];
+        localStore.hall_floor_maps[idNum] = { ...prev, images_json: images, updated_at: new Date().toISOString() };
+        saveLocalStore();
+        return true;
+    }
+    if (dataUrl) {
+        await pool.query(`
+            INSERT INTO hall_floor_maps (hall_id, images_json, updated_at)
+            VALUES ($1, jsonb_build_object($2::text, $3::text), NOW())
+            ON CONFLICT (hall_id) DO UPDATE
+               SET images_json = COALESCE(hall_floor_maps.images_json, '{}'::jsonb) || jsonb_build_object($2::text, $3::text),
+                   updated_at = NOW()
+        `, [idNum, key, dataUrl]);
+    } else {
+        await pool.query(
+            'UPDATE hall_floor_maps SET images_json = COALESCE(images_json, \'{}\'::jsonb) - $2::text, updated_at = NOW() WHERE hall_id = $1',
+            [idNum, key]
+        );
+    }
+    return true;
+}
+
+// ---------------- フロアマップ用の日別データ ----------------
+
+/** 保存済みの日の一覧（新しい順）と、日ごとの総差枚・台数・プラスの台数（カレンダー用） */
+async function getDailyTotals(hallUrl) {
+    const normUrl = normalizeMinrepoUrl(hallUrl);
+    const isNum = v => typeof v === 'number' && Number.isFinite(v);
+    if (!usePostgres) {
+        const out = {};
+        for (const c of Object.values(localStore.minrepo_daily_cache)) {
+            if (normalizeMinrepoUrl(c.hall_url) !== normUrl) continue;
+            const units = Array.isArray(c.units_json) ? c.units_json : [];
+            if (!units.length) continue;
+            const diffs = units.map(u => u.diff).filter(isNum);
+            out[c.target_date] = {
+                n: units.length,
+                total: diffs.reduce((a, b) => a + b, 0),
+                plus: diffs.filter(v => v > 0).length
+            };
+        }
+        return out;
+    }
+    const { rows } = await pool.query(`
+        SELECT c.target_date,
+               COUNT(*)::int AS n,
+               COALESCE(SUM(CASE WHEN jsonb_typeof(e->'diff') = 'number' THEN (e->>'diff')::numeric END), 0)::bigint AS total,
+               COUNT(*) FILTER (WHERE jsonb_typeof(e->'diff') = 'number' AND (e->>'diff')::numeric > 0)::int AS plus
+          FROM minrepo_daily_cache c
+          CROSS JOIN LATERAL jsonb_array_elements(c.units_json) e
+         WHERE (c.hall_url = $1 OR c.hall_url = $2)
+         GROUP BY c.target_date
+    `, [normUrl, hallUrl]);
+    const out = {};
+    for (const r of rows) out[r.target_date] = { n: r.n, total: Number(r.total), plus: r.plus };
+    return out;
+}
+
+/** ある台の、指定日から過去 n 日分（保存済みの日だけ）の機種と差枚 */
+async function getUnitHistory(hallUrl, unitNumber, untilDate, n = 10) {
+    const normUrl = normalizeMinrepoUrl(hallUrl);
+    const num = String(unitNumber);
+    const limit = Math.max(1, Math.min(60, Number(n) || 10));
+    if (!usePostgres) {
+        const rows = Object.values(localStore.minrepo_daily_cache)
+            .filter(c => normalizeMinrepoUrl(c.hall_url) === normUrl && c.target_date <= untilDate
+                && Array.isArray(c.units_json) && c.units_json.length)
+            .sort((a, b) => b.target_date.localeCompare(a.target_date))
+            .slice(0, limit);
+        return rows.map(c => {
+            const u = c.units_json.find(x => String(x.unitNumber) === num);
+            return { date: c.target_date, m: u ? u.machineName : null, d: u && typeof u.diff === 'number' ? u.diff : null, g: u ? u.games ?? null : null };
+        });
+    }
+    const { rows } = await pool.query(`
+        WITH d AS (
+            SELECT DISTINCT ON (target_date) target_date, units_json
+              FROM minrepo_daily_cache
+             WHERE (hall_url = $1 OR hall_url = $2) AND target_date <= $3 AND jsonb_array_length(units_json) > 0
+             ORDER BY target_date DESC
+             LIMIT $4
+        )
+        SELECT d.target_date, x.e
+          FROM d
+          LEFT JOIN LATERAL (
+              SELECT e FROM jsonb_array_elements(d.units_json) e WHERE e->>'unitNumber' = $5 LIMIT 1
+          ) x ON true
+         ORDER BY d.target_date DESC
+    `, [normUrl, hallUrl, untilDate, limit, num]);
+    return rows.map(r => ({
+        date: r.target_date,
+        m: r.e ? r.e.machineName : null,
+        d: r.e && typeof r.e.diff === 'number' ? r.e.diff : null,
+        g: r.e ? r.e.games ?? null : null
+    }));
+}
+
 // ---------------- みんレポ日別キャッシュ ----------------
 
 async function getDailyCache(hallUrl, targetDate) {
@@ -541,7 +689,7 @@ async function getAllSharedHalls() {
                 owner_name: owner?.username || 'メンバー',
                 owner_avatar: owner?.avatar || null,
                 latest_cached_date: dates[0] || null,
-                has_floor_map: Boolean(localStore.hall_floor_maps[h.id]?.slots_json?.length)
+                has_floor_map: Boolean(localStore.hall_floor_maps[h.id]?.layout_json || localStore.hall_floor_maps[h.id]?.slots_json?.length)
             };
         }).sort((a, b) => b.id - a.id).slice(0, 100);
     }
@@ -558,7 +706,7 @@ async function getAllSharedHalls() {
             (SELECT MAX(c.target_date) FROM minrepo_daily_cache c WHERE RTRIM(c.hall_url, '/') = RTRIM(h.minrepo_url, '/')) AS latest_cached_date,
             EXISTS(
                 SELECT 1 FROM hall_floor_maps f
-                WHERE f.hall_id = h.id AND jsonb_array_length(f.slots_json) > 0
+                WHERE f.hall_id = h.id AND (f.layout_json IS NOT NULL OR jsonb_array_length(f.slots_json) > 0)
             ) AS has_floor_map
         FROM user_halls h
         LEFT JOIN users u ON u.discord_id = h.discord_id
@@ -610,6 +758,11 @@ module.exports = {
     deleteUserHall,
     getFloorMap,
     saveFloorMap,
+    getFloorLayout,
+    saveFloorLayout,
+    saveFloorImage,
+    getDailyTotals,
+    getUnitHistory,
     getDailyCache,
     saveDailyCache,
     getCachedDates,
