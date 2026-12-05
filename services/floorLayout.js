@@ -82,18 +82,56 @@ function cleanCell(c) {
     return { num: n, x, y };
 }
 
+/** マップ画像から作ったときの列・円卓（もう一度「マップ画像から作る」を開いたときに使う）。座標は画像px */
+function cleanBank(b) {
+    if (!b || typeof b !== 'object' || (b.kind !== 'row' && b.kind !== 'round')) return null;
+    const n = v => (v === null || v === undefined || !Number.isFinite(Number(v)) ? null : r1(v));
+    const out = { kind: b.kind, model: str(b.model, 80), reverse: !!b.reverse };
+    const c = parseInt(b.count, 10);
+    out.count = Number.isFinite(c) && c > 0 && c < 1000 ? c : null;
+    const keys = b.kind === 'row' ? ['x0', 'y0', 'x1', 'y1'] : ['cx', 'cy', 'r'];
+    for (const k of keys) {
+        const v = n(b[k]);
+        if (v === null || Math.abs(v) > 100000) return null;
+        out[k] = v;
+    }
+    if (b.kind === 'row') {
+        [out.x0, out.x1] = [Math.min(out.x0, out.x1), Math.max(out.x0, out.x1)];
+        [out.y0, out.y1] = [Math.min(out.y0, out.y1), Math.max(out.y0, out.y1)];
+        if (out.x1 - out.x0 < 1 || out.y1 - out.y0 < 1) return null;
+    }
+    if (b.kind === 'round') {
+        if (!(out.r > 0)) return null;
+        out.a0 = n(b.a0);
+        out.a1 = n(b.a1);
+        if (out.a0 === null || out.a1 === null) out.a0 = out.a1 = null;
+        const w = n(b.w);
+        if (w !== null && w > 0) out.w = w;
+    }
+    return out;
+}
+
 /** 画面から送られてきた配置を、保存してよい形にそろえる。おかしければ null */
 function sanitizeLayout(doc) {
     if (!doc || typeof doc !== 'object' || !Array.isArray(doc.floors)) return null;
-    const floors = doc.floors.slice(0, 10).map((fl, i) => ({
-        id: str(fl?.id, 40).replace(/[^\w-]/g, '') || `f${i + 1}`,
-        name: str(fl?.name, 20) || `${i + 1}F`,
-        cells: (Array.isArray(fl?.cells) ? fl.cells : []).slice(0, 4000).map(cleanCell).filter(Boolean),
-        labels: (Array.isArray(fl?.labels) ? fl.labels : []).slice(0, 300)
-            .map(l => ({ text: str(l?.text, 40), x: r3(l?.x), y: r3(l?.y) })).filter(l => l.text),
-        shapes: (Array.isArray(fl?.shapes) ? fl.shapes : []).slice(0, 800).map(cleanShape).filter(Boolean),
-        background: cleanBackground(fl?.background)
-    }));
+    const floors = doc.floors.slice(0, 10).map((fl, i) => {
+        const f = {
+            id: str(fl?.id, 40).replace(/[^\w-]/g, '') || `f${i + 1}`,
+            name: str(fl?.name, 20) || `${i + 1}F`,
+            cells: (Array.isArray(fl?.cells) ? fl.cells : []).slice(0, 4000).map(cleanCell).filter(Boolean),
+            labels: (Array.isArray(fl?.labels) ? fl.labels : []).slice(0, 300)
+                .map(l => ({ text: str(l?.text, 40), x: r3(l?.x), y: r3(l?.y) })).filter(l => l.text),
+            shapes: (Array.isArray(fl?.shapes) ? fl.shapes : []).slice(0, 800).map(cleanShape).filter(Boolean),
+            background: cleanBackground(fl?.background)
+        };
+        const banks = (Array.isArray(fl?.banks) ? fl.banks : []).slice(0, 600).map(cleanBank).filter(Boolean);
+        if (banks.length) {
+            f.banks = banks;
+            const o = fl.bank_options || {};
+            f.bank_options = { bottom_up: o.bottom_up !== false, right_first: o.right_first !== false };
+        }
+        return f;
+    });
     if (!floors.length) return null;
     // フロアの id が重なっていたら付け直す
     const seen = new Set();

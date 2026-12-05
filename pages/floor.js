@@ -939,8 +939,9 @@ const Floor = {
         e.innerHTML = `<strong>${esc(this.hall.hall_name)}${multi} の台の配置がまだありません</strong><span>ホールを登録した人が配置を作ると、ここに表示されます。</span>`;
       } else if (hasDay) {
         e.innerHTML = `<strong>${esc(this.hall.hall_name)}${multi} の台の配置がまだありません</strong>
-          <span>みんレポのデータから、機種ごとの島に自動で並べられます。<br>並べたあとで、ドラッグや「島の形」で実際の並びに合わせてください。</span>
-          <div class="row"><button class="btn primary" id="emptyAuto">データから自動で並べる</button><button class="btn" id="emptyEdit">自分で作る</button></div>`;
+          <span>ホールのフロアマップ画像（2枚に分かれていてもOK）から、実際の並びどおりに作れます。<br>画像が無ければ、みんレポのデータから機種ごとの島に並べて、あとで動かして合わせます。</span>
+          <div class="row"><button class="btn primary" id="emptyImage">マップ画像から作る</button><button class="btn" id="emptyAuto">データから自動で並べる</button><button class="btn" id="emptyEdit">自分で作る</button></div>`;
+        $("#emptyImage").onclick = () => this.openImport();
         $("#emptyAuto").onclick = () => { this.setEdit(true); this.autoArrange(); };
         $("#emptyEdit").onclick = () => this.setEdit(true);
       } else {
@@ -1181,7 +1182,8 @@ const Floor = {
     this.render();
   },
   snapState() {
-    return JSON.stringify({ cells: this.layout.cells, labels: this.layout.labels, background: this.layout.background, shapes: this.layout.shapes || [] });
+    return JSON.stringify({ cells: this.layout.cells, labels: this.layout.labels, background: this.layout.background, shapes: this.layout.shapes || [],
+      banks: this.layout.banks || null, bank_options: this.layout.bank_options || null });
   },
   snapshot(state) {
     this.undoStack.push(state || this.snapState());
@@ -1192,6 +1194,7 @@ const Floor = {
     const s = this.undoStack.pop();
     if (!s) return toast("元に戻せる操作はありません");
     Object.assign(this.layout, JSON.parse(s));
+    for (const k of ["banks", "bank_options"]) if (this.layout[k] == null) delete this.layout[k];
     this.sel.clear();
     this.changed();
     // 最後に保存した状態まで戻したら「未保存」を消す
@@ -1399,7 +1402,8 @@ const Floor = {
       const images = this.images, pending = this.pendingData;
       // 画面だけで使う値（読み込んだだけの画像の印 pending）は送らない
       const bgOut = bg => { if (!bg) return null; const { pending: _p, ...rest } = bg; return rest; };
-      const doc = { floors: floors.map(f => ({ id: f.id, name: f.name, cells: f.cells, labels: f.labels || [], shapes: f.shapes || [], background: bgOut(f.background) })) };
+      const doc = { floors: floors.map(f => ({ id: f.id, name: f.name, cells: f.cells, labels: f.labels || [], shapes: f.shapes || [], background: bgOut(f.background),
+        ...(f.banks ? { banks: f.banks, bank_options: f.bank_options } : {}) })) };
       const res = await api.save(hallId, doc);
       // サーバーがフロアの id を付け直したときは、それに合わせる（古い id → 新しい id を一度に置き換える）
       const saved = res && res.doc && Array.isArray(res.doc.floors) ? res.doc.floors : null;
@@ -1470,6 +1474,8 @@ const Floor = {
     const fl = fresh.doc.floors.find(f => f.id === layout.id) || fresh.doc.floors[0];
     this.snapshot();
     Object.assign(layout, { cells: fl.cells, labels: fl.labels || [], shapes: fl.shapes || [], background: fl.background });
+    if (fl.banks) Object.assign(layout, { banks: fl.banks, bank_options: fl.bank_options });
+    else { delete layout.banks; delete layout.bank_options; }
     if (fresh.images[fl.id]) this.images[layout.id] = fresh.images[fl.id];
     this.sel.clear();
     this.changed();
@@ -1496,6 +1502,41 @@ const Floor = {
       toast(`画像を読み込めませんでした：${err.message}`);
     }
   },
+  /* 「マップ画像から作る」の結果を今のフロアに入れる。info は新しく選んだ画像（data URL）。null なら今の背景画像のまま */
+  applyImport(res, info) {
+    if (!this.isOwner || !this.doc) return;
+    if (!(info && info.url) && !this.image) return toast("背景の画像が見つかりません。もう一度「マップ画像から作る」で画像を選んでください");
+    this.snapshot();
+    const L = this.layout;
+    L.cells = res.cells;
+    L.labels = [];
+    L.shapes = res.shapes;
+    L.banks = res.banks;
+    L.bank_options = res.options;
+    const old = L.background || {};
+    if (info && info.url) {
+      const token = "p" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+      this.pendingData[token] = info;
+      L.background = { x: 0, y: 0, scale: res.scale, alpha: 0.3, w: info.w, h: info.h, pending: token };
+    } else {
+      // 今の背景画像の上で作り直したとき。台の位置は画像の実際の大きさ（info.w, info.h）に合わせてある
+      L.background = { ...old, x: 0, y: 0, scale: res.scale, alpha: old.alpha ?? 0.3, w: info.w, h: info.h };
+      if (!old.pending && this.images[L.id]) this.images[L.id] = { ...this.images[L.id], w: info.w, h: info.h };
+      else if (old.pending && this.pendingData[old.pending]) this.pendingData[old.pending] = { ...this.pendingData[old.pending], w: info.w, h: info.h };
+    }
+    $("#showBg").checked = true;
+    $("#bgScale").value = Math.log2(L.background.scale);
+    this.sel.clear();
+    if (!this.edit) this.setEdit(true);
+    this.changed();
+    this.fit();
+  },
+  openImport() {
+    if (!window.Importer) return toast("読み込み中です。少し待ってからもう一度押してください");
+    window.Importer.open();
+  },
+  confirm: (title, body, ok, danger) => confirmBox(title, esc(body), ok, danger),
+  toast: msg => toast(msg),
   clearBg() {
     if (!this.layout.background) return;
     this.snapshot();
@@ -1626,6 +1667,7 @@ const Floor = {
     $("#detailClose").onclick = () => { this.closeDetail(); this.render(); };
     $("#dHilite").onclick = () => { const r = this.day[this.focusNum]; if (r) this.toggleHilite(r.m); };
     $("#autoArrange").onclick = () => this.autoArrange();
+    $("#fromImage").onclick = () => this.openImport();
     $("#addIsland").onclick = () => this.addIsland();
     $("#addUnplaced").onclick = () => this.addUnplaced();
     $("#addLabel").onclick = () => this.addLabel();
@@ -1942,6 +1984,7 @@ const Floor = {
 
     document.addEventListener("keydown", e => {
       if (!this.visible() || !$("#fmModal").hidden) return;
+      if ($("#fmImport") && !$("#fmImport").hidden) return;
       if (e.target.matches("input, select, textarea")) return;
       const k = e.key.toLowerCase();
       if (e.key === " " && this.edit) { this.space = true; svg.classList.add("space"); e.preventDefault(); return; }

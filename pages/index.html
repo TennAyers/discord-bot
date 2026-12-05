@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>みんレポ解析 ＆ フロアマップ</title>
   <link rel="stylesheet" href="/styles.css?v=20261205c" />
-  <link rel="stylesheet" href="/floor.css?v=20261205c" />
+  <link rel="stylesheet" href="/floor.css?v=20261205d" />
 </head>
 <body>
   <header class="topbar">
@@ -230,7 +230,8 @@
                   <label class="slider cellsize2">マスの大きさ <input type="range" id="cellScale2" min="0.4" max="2.5" step="0.05" value="1"></label>
                   <div class="et-group">
                     <h3>台を作る</h3>
-                    <button type="button" class="btn block primary-soft" id="autoArrange" title="みんレポのデータの機種ごとに、島に並べ直す">データから自動で並べる</button>
+                    <button type="button" class="btn block primary-soft" id="fromImage" title="ホールのフロアマップ画像から、実際の並びどおりに作る（2枚の画像もつなげられます）">マップ画像から作る</button>
+                    <button type="button" class="btn block" id="autoArrange" title="みんレポのデータの機種ごとに、島に並べ直す">データから自動で並べる</button>
                     <button type="button" class="btn block" id="addIsland">島・円卓を追加</button>
                     <button type="button" class="btn block" id="addUnplaced">未配置の台を追加 <b id="unplacedCount"></b></button>
                     <button type="button" class="btn block" id="addBlank" title="柱や使えない台の場所。番号を振るときは飛ばされます">空白マス（柱・使えない台）を追加</button>
@@ -363,6 +364,78 @@
     </section>
   </div>
 
+  <!-- マップ画像から台の配置を作る -->
+  <div class="fm fm-import" id="fmImport" hidden>
+    <header class="imp-head">
+      <button type="button" class="btn" id="impBack">← 戻る</button>
+      <div class="imp-title"><strong>マップ画像から作る</strong><span id="impDate"></span></div>
+      <button type="button" class="btn primary" id="impBuild">配置を作る</button>
+    </header>
+    <div class="imp-bar">
+      <label class="btn filebtn primary-soft">マップ画像を選ぶ<input type="file" id="impFile" accept="image/png,image/jpeg,image/webp" hidden></label>
+      <label class="btn filebtn" title="同じフロアの続きの画像を右につなげる">＋右に画像<input type="file" id="impFileRight" accept="image/png,image/jpeg,image/webp" hidden></label>
+      <label class="btn filebtn" title="同じフロアの続きの画像を下につなげる">＋下に画像<input type="file" id="impFileBelow" accept="image/png,image/jpeg,image/webp" hidden></label>
+      <button type="button" class="btn primary-soft" id="impRead" title="機種名の帯を探して、文字を読み取り、機種と照合します">自動で読み取る</button>
+      <div class="seg imp-tools" id="impTools" role="radiogroup" aria-label="道具">
+        <button type="button" data-tool="select" role="radio">選ぶ</button>
+        <button type="button" data-tool="click" role="radio">帯をクリック</button>
+        <button type="button" data-tool="row" role="radio">列を描く</button>
+        <button type="button" data-tool="round" role="radio">円卓を描く</button>
+        <button type="button" data-tool="arc4" role="radio">弧(4点)</button>
+        <button type="button" data-tool="erase" role="radio">囲んで削除</button>
+      </div>
+      <button type="button" class="btn" id="impUndoErase" hidden>削除を戻す</button>
+    </div>
+    <div class="imp-main">
+      <div class="imp-stage">
+        <svg id="impSvg" xmlns="http://www.w3.org/2000/svg"><g id="impWorld"><image id="impImg" x="0" y="0"/><g id="impBanks"></g></g></svg>
+        <div class="imp-empty" id="impEmpty">「マップ画像を選ぶ」で、ホールのフロアマップ画像を選んでください。<br>2枚に分かれているときは、続けて「＋右に画像」「＋下に画像」でつなげます。</div>
+        <div class="imp-zoom">
+          <button type="button" class="btn" id="impZoomIn" aria-label="拡大">＋</button>
+          <button type="button" class="btn" id="impZoomOut" aria-label="縮小">－</button>
+          <button type="button" class="btn" id="impFit">全体</button>
+        </div>
+        <p class="imp-status" id="impStatus" role="status" aria-live="polite"></p>
+      </div>
+      <aside class="imp-side" id="impSide">
+        <section class="imp-edit" id="bankEdit" hidden>
+          <div class="imp-edit-head"><h3>選んだ枠</h3><button type="button" class="btn" id="bankClose" aria-label="選択を外す">×</button></div>
+          <label>機種<select id="bankModel"></select></label>
+          <p class="imp-ocr" id="bankOcr"></p>
+          <div class="row2">
+            <label>台数（空欄で自動）<input type="number" id="bankCount2" min="1" max="999" inputmode="numeric"></label>
+            <label class="check"><input type="checkbox" id="bankRev"> 番号を逆向き</label>
+          </div>
+          <div id="arcBox" hidden>
+            <span class="imp-lab">台を並べる範囲</span>
+            <div class="seg" id="arcPre">
+              <button type="button" data-a="all">一周</button><button type="button" data-a="top">上</button><button type="button" data-a="right">右</button><button type="button" data-a="bottom">下</button><button type="button" data-a="left">左</button>
+            </div>
+            <div class="row2"><label>開始(度)<input type="number" id="arcA0" min="0" max="360"></label><label>終了(度)<input type="number" id="arcA1" min="0" max="720"></label></div>
+          </div>
+          <div class="row2">
+            <button type="button" class="btn" id="bankRound">円卓にする</button>
+            <button type="button" class="btn danger" id="bankDel">削除</button>
+          </div>
+        </section>
+        <section>
+          <h3>番号の振り方</h3>
+          <label class="check"><input type="checkbox" id="optBottomUp" checked> 下の列から振る</label>
+          <label class="check"><input type="checkbox" id="optRightFirst" checked> 右から振る</label>
+        </section>
+        <section>
+          <h3>機種ごとの台数 <small id="impCountNote"></small></h3>
+          <p class="imp-hint">データの台数 / 枠に入る台数。赤は合っていない機種です（枠の台数を直すか、帯を足してください）。</p>
+          <ul class="imp-summary" id="impSummary"></ul>
+        </section>
+        <section>
+          <h3>列・円卓 <small id="bankCount"></small></h3>
+          <ul class="imp-list" id="bankList"></ul>
+        </section>
+      </aside>
+    </div>
+  </div>
+
   <!-- フロアマップのダイアログ・お知らせ -->
   <div class="fm fm-modal" id="fmModal" hidden>
     <form class="dialog" id="fmDialog" method="dialog">
@@ -377,7 +450,8 @@
   </div>
   <div class="fm-toast" id="fmToast" role="status" aria-live="polite"></div>
 
-  <script src="/floor.js?v=20261205c"></script>
-  <script src="/app.js?v=20261205c"></script>
+  <script src="/floor.js?v=20261205d"></script>
+  <script src="/importer.js?v=20261205d"></script>
+  <script src="/app.js?v=20261205d"></script>
 </body>
 </html>
