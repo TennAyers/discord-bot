@@ -132,3 +132,4 @@ local_db.json
 settings.json
 # みんレポ取得の二重起動防止
 .collect.lock
+.collect-queue/

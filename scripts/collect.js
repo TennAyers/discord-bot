@@ -15,23 +15,23 @@
  *   node scripts/collect.js --chunk 5        今回の過去分の上限日数を変える
  *   node scripts/collect.js --new-only       まだ一度も取っていないホールだけ（登録直後に check-new-hall.sh から）
  *
- * 終了コード: 0 正常 / 1 データベースに接続できない / 2 一部失敗 / 3 別の取得が動いていたので何もしていない
+ * 順番待ち（scripts/runQueue.js）: 起動した順に並び、上限（本数・空きメモリ）以内なら同時にも動く。1 回は最大 50 分で打ち切る
+ *
+ * 終了コード: 0 正常 / 1 データベースに接続できない / 2 一部失敗 / 3 同じ取得が並んでいた・順番が来なかったので何もしていない / 4 時間切れで打ち切り
  *
  * 必要な環境変数（.env）: DATABASE_URL（Render の PostgreSQL の External Database URL）
  * 任意: MINREPO_BACKFILL_DAYS（過去何日分か、既定 365）/ MINREPO_BACKFILL_CHUNK（1 回の上限、既定 15）
  */
 require('dotenv').config();
 process.env.MINREPO_FETCH_MODE = 'live';   // このスクリプトは必ずみんレポへ取りに行く
+process.env.PG_CONNECT_TIMEOUT_MS = process.env.PG_CONNECT_TIMEOUT_MS || '30000';
 
-const fs = require('node:fs');
-const path = require('node:path');
 const db = require('../db');
 const { fetchHallArticleList, getHallUnitsForDate, isFreshCache } = require('../services/minrepoScraper');
 const { closeBrowser } = require('../services/browserFetcher');
 const { normalizeMinrepoUrl } = require('../utils/urlValidator');
+const { waitForTurn } = require('./runQueue');
 
-const LOCK_PATH = path.join(__dirname, '..', '.collect.lock');
-const LOCK_STALE_MS = 3 * 60 * 60 * 1000;   // 3 時間たったロックは前回の異常終了とみなす
 const STATE_KEY = 'minrepo_backfill';       // ホールごとの過去分の進み具合（system_state テーブル）
 const MAX_FAILS_PER_DATE = 3;               // 何度やっても読めない日はあきらめる
 
@@ -50,21 +50,6 @@ const stamp = () => new Date().toLocaleString('ja-JP', { timeZone: 'Asia/Tokyo' 
 /** 日本時間で今日から n 日前の YYYY-MM-DD */
 function jstDate(daysAgo = 0) {
     return new Date(Date.now() + 9 * 3600_000 - daysAgo * 86400_000).toISOString().slice(0, 10);
-}
-
-/** 同時に 2 つ動かない（前回が長引いているときに cron が次を起動しても重ならない）ようにする */
-function acquireLock() {
-    try {
-        const st = fs.statSync(LOCK_PATH);
-        if (Date.now() - st.mtimeMs < LOCK_STALE_MS) return false;
-        fs.unlinkSync(LOCK_PATH);
-    } catch { /* ロックなし */ }
-    try {
-        fs.writeFileSync(LOCK_PATH, String(process.pid), { flag: 'wx' });
-        return true;
-    } catch {
-        return false;
-    }
 }
 
 /** 前日分。うまくいったら true */
@@ -120,10 +105,18 @@ async function backfill(hall, articles, st, budget) {
 }
 
 async function main() {
-    if (!acquireLock()) {
-        console.log(`[collect ${stamp()}] 前回の取得がまだ動いているので終わります`);
+    const turn = await waitForTurn(process.argv.slice(2), msg => console.log(`[collect ${stamp()}] ${msg}`));
+    if (turn.skip) {
+        console.log(`[collect ${stamp()}] ${turn.skip}ので終わります`);
         return 3;
     }
+    // 固まったまま残らないよう、上限の時間で打ち切る
+    const watchdog = setTimeout(async () => {
+        console.error(`[collect ${stamp()}] ${Math.round(turn.maxRunMs / 60000)} 分たったので打ち切ります（続きは次の実行で）`);
+        await closeBrowser().catch(() => {});
+        turn.release();
+        process.exit(4);
+    }, turn.maxRunMs);
     const started = Date.now();
     try {
         await db.initDb();
@@ -148,26 +141,37 @@ async function main() {
             const key = normalizeMinrepoUrl(hall.minrepo_url);
             const st = state[key] || (state[key] = { complete: false, failed: {}, firstSeenAt: new Date().toISOString() });
             st.failed = st.failed || {};
-            try {
-                // 過去分を取り終えていなければ 1 年前までの一覧（1 ページ目で約 400 日分）、取り終えていれば直近だけ
-                const articles = await fetchHallArticleList(hall.minrepo_url, st.complete ? 7 : BACKFILL_DAYS + 30);
-                if (!(await collectYesterday(hall, articles))) failed++;
-                if (!st.complete && budget > 0) {
-                    budget -= await backfill(hall, articles, st, budget);
-                } else if (!st.complete) {
-                    console.log(`[collect] ${hall.hall_name}: 過去分は次の実行で取ります`);
+            for (let attempt = 1; ; attempt++) {
+                try {
+                    // 過去分を取り終えていなければ 1 年前までの一覧（1 ページ目で約 400 日分）、取り終えていれば直近だけ
+                    const articles = await fetchHallArticleList(hall.minrepo_url, st.complete ? 7 : BACKFILL_DAYS + 30);
+                    if (!(await collectYesterday(hall, articles))) failed++;
+                    if (!st.complete && budget > 0) {
+                        budget -= await backfill(hall, articles, st, budget);
+                    } else if (!st.complete) {
+                        console.log(`[collect] ${hall.hall_name}: 過去分は次の実行で取ります`);
+                    }
+                    break;
+                } catch (err) {
+                    // データベースへの接続が一時的に切れただけなら、少し待ってもう 1 回
+                    if (attempt < 2 && /Connection terminated|timeout|ECONNRESET|ETIMEDOUT/i.test(err.message)) {
+                        console.warn(`[collect] ${hall.hall_name}: ${err.message} → 20 秒後にやり直します`);
+                        await new Promise(r => setTimeout(r, 20_000));
+                        continue;
+                    }
+                    failed++;
+                    console.error(`[collect] ${hall.hall_name}: 失敗 ${err.message}`);
+                    break;
                 }
-            } catch (err) {
-                failed++;
-                console.error(`[collect] ${hall.hall_name}: 失敗 ${err.message}`);
             }
             await db.setSystemState(STATE_KEY, state).catch(err => console.warn('[collect] 進み具合を保存できませんでした:', err.message));
         }
         console.log(`[collect ${stamp()}] 終了（${Math.round((Date.now() - started) / 1000)}秒${failed ? ` / うまくいかなかったホール ${failed}` : ''}）`);
         return failed ? 2 : 0;
     } finally {
+        clearTimeout(watchdog);
         await closeBrowser().catch(() => {});
-        try { fs.unlinkSync(LOCK_PATH); } catch { /* なし */ }
+        turn.release();
     }
 }
 
@@ -175,6 +179,5 @@ main()
     .then(code => process.exit(code))
     .catch(err => {
         console.error('[collect] 予期しないエラー:', err);
-        try { fs.unlinkSync(LOCK_PATH); } catch { /* なし */ }
         process.exit(1);
     });

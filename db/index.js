@@ -74,7 +74,8 @@ async function initDb() {
         ssl: isLocalHost ? false : { rejectUnauthorized: false },
         max: 10,
         idleTimeoutMillis: 30000,
-        connectionTimeoutMillis: 10000
+        // 取得（Oracle）は混んでいると接続に時間がかかるので PG_CONNECT_TIMEOUT_MS で延ばせる
+        connectionTimeoutMillis: Number(process.env.PG_CONNECT_TIMEOUT_MS) || 10000
     });
 
     // アイドル接続切断等でプロセス全体がクラッシュするのを防止
