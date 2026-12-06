@@ -18,6 +18,11 @@ const SESSION_SECRET = process.env.SESSION_SECRET || process.env.TOKEN || 'dev-s
 
 app.set('trust proxy', 1);
 app.use(express.json({ limit: '10mb' }));
+// JSON として読めない本文（外部の起こし用アクセス "type=wake" など）は、エラーログを出さずに 400 で返す
+app.use((err, req, res, next) => {
+    if (err && err.type === 'entity.parse.failed') return res.status(400).end();
+    next(err);
+});
 app.use(cookieParser());
 app.use(express.static(path.join(__dirname, 'pages')));
 
