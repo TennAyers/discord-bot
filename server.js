@@ -14,6 +14,7 @@ const { startDailyScheduler, getSchedulerStatus } = require('./services/dailySch
 const { calcPayoutRate } = require('./services/slotCalculator');
 const floorLayout = require('./services/floorLayout');
 const desktopLink = require('./services/desktopLink');
+const desktopData = require('./services/desktopData');
 const { normalizeMinrepoUrl } = require('./utils/urlValidator');
 const { client, startBot } = require('./main');
 
@@ -863,6 +864,35 @@ app.post('/api/desktop/floor', desktopLink.requireDesktopSignature, async (req, 
     } catch (error) {
         console.error('[POST /api/desktop/floor]', error);
         res.status(500).json({ error: '配置の保存に失敗しました。' });
+    }
+});
+
+// 台データのファイル（CSV / JSON）を受け取り、日別データに足す（すでにある値は書き換えない）
+app.post('/api/desktop/data', desktopLink.requireDesktopSignature, async (req, res) => {
+    try {
+        const hall = await linkedHall(req.linkUser, req.body?.hallUrl);
+        if (!hall) return res.status(404).json({ error: 'このホールがボットのマイホールに登録されていません。先にボットで登録してください。' });
+        const filename = String(req.body?.filename || '').slice(0, 200);
+        const content = req.body?.content;
+        if (typeof content !== 'string' || !content) return res.status(400).json({ error: 'ファイルの中身がありません。' });
+        if (content.length > 8 * 1024 * 1024) return res.status(413).json({ error: 'ファイルが大きすぎます（8MB まで）。' });
+        let parsed;
+        try {
+            parsed = desktopData.parseUpload(filename, content);
+        } catch (err) {
+            return res.status(400).json({ error: err.message });
+        }
+        const r = await desktopData.mergeIntoCache(hall.minrepo_url, parsed.byDate);
+        totalsCache.delete(hall.minrepo_url);
+        const dates = [...parsed.byDate.keys()].sort();
+        console.log(`[desktop-link] ${hall.hall_name}: データ ${filename}（${dates[0]}〜${dates[dates.length - 1]} / 新しい日 ${r.newDates} / 追加 ${r.addedUnits}台 / 補完 ${r.filledUnits}台）`);
+        res.json({
+            ok: true, hallName: hall.hall_name, rows: parsed.total, skippedRows: parsed.bad,
+            firstDate: dates[0], lastDate: dates[dates.length - 1], days: dates.length, ...r
+        });
+    } catch (error) {
+        console.error('[POST /api/desktop/data]', error);
+        res.status(500).json({ error: 'データの保存に失敗しました。' });
     }
 });
 
