@@ -281,6 +281,8 @@ app.get('/api/machines', (req, res) => {
     res.json({
         juggler: dropdown.juggler.map(m => ({ id: m.id, name: m.name, settingLevels: m.settingLevels })),
         hanahana: dropdown.hanahana.map(m => ({ id: m.id, name: m.name, settingLevels: m.settingLevels, payouts: m.payouts })),
+        smart: dropdown.smart.map(m => ({ id: m.id, name: m.name, settingLevels: m.settingLevels })),
+        normal: dropdown.normal.map(m => ({ id: m.id, name: m.name, settingLevels: m.settingLevels })),
         allCount: ALL_MACHINES.length
     });
 });
@@ -450,7 +452,8 @@ app.get('/api/halls/:id/analyze', requireAuth, async (req, res) => {
             maxDiff: req.query.maxDiff,
             minGames: req.query.minGames,
             sortBy: req.query.sortBy,
-            limit: req.query.limit || 50
+            // 機種を選んだときはその機種の該当台を全部、全機種のときは上位 50 台
+            limit: (req.query.machine && req.query.machine !== 'all') ? 'all' : (req.query.limit || 50)
         });
         res.json({ hall, ...result });
     } catch (error) {

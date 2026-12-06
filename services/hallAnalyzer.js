@@ -21,7 +21,10 @@ async function analyzeHallHekomi(hallUrl, options = {}) {
     const maxDiff = parseFiniteOrDefault(options.maxDiff, -1000);
     const minGames = Math.max(0, parseFiniteOrDefault(options.minGames, 1000));
     const sortBy = options.sortBy || (mode === 'consecutive' ? 'consecutive' : 'totalDiff');
-    const limit = Math.min(Math.max(Math.round(parseFiniteOrDefault(options.limit, 20)), 1), 100);
+    // limit: 'all' なら条件に合う台をすべて返す（Web で機種を選んだとき）
+    const limit = options.limit === 'all'
+        ? Infinity
+        : Math.min(Math.max(Math.round(parseFiniteOrDefault(options.limit, 20)), 1), 100);
 
     let dailyList = [];
     if (mode === 'date' && options.startDate) {

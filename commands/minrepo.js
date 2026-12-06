@@ -8,7 +8,7 @@ const {
 } = require('discord.js');
 const db = require('../db');
 const { isValidMinrepoUrl } = require('../utils/urlValidator');
-const { findMachineSpec } = require('../data/machines');
+const { findMachineSpec, normalizeText, ALL_MACHINES } = require('../data/machines');
 const { analyzeHallHekomi } = require('../services/hallAnalyzer');
 const {
     createMinrepoPanelMessage,
@@ -76,7 +76,7 @@ module.exports = {
                         )
                 )
                 .addStringOption(opt => opt.setName('hall').setDescription('マイホール名の一部 または みんレポURL（省略時は1件目のマイホール）').setRequired(false))
-                .addStringOption(opt => opt.setName('machine').setDescription('機種名（略称OK、省略時は全機種）').setRequired(false))
+                .addStringOption(opt => opt.setName('machine').setDescription('機種名（候補から選択・略称OK、省略時は全機種）').setRequired(false).setAutocomplete(true))
                 .addIntegerOption(opt => opt.setName('days').setDescription('連日検索の日数（2〜7日、デフォルト3）').setMinValue(2).setMaxValue(7).setRequired(false))
                 .addIntegerOption(opt => opt.setName('max_diff').setDescription('差枚上限（デフォルト -1000、0ならマイナス全般）').setRequired(false))
                 .addIntegerOption(opt => opt.setName('min_games').setDescription('最低G数（デフォルト 1000）').setMinValue(0).setRequired(false))
@@ -190,6 +190,23 @@ module.exports = {
     /**
      * ボタン・セレクトメニュー操作のハンドラ
      */
+    /**
+     * /minrepo search の機種名の候補（入力に合う機種を最大 25 件）
+     */
+    async autocomplete(interaction) {
+        const focused = interaction.options.getFocused(true);
+        if (focused.name !== 'machine') return interaction.respond([]);
+        // ひらがなで打ってもカタカナの機種名に当たるようにする
+        const q = normalizeText(String(focused.value).replace(/[ぁ-ゖ]/g, ch => String.fromCharCode(ch.charCodeAt(0) + 0x60)));
+        const tag = { juggler: 'ジャグラー', hanahana: 'ハナハナ', smart: 'スマスロ' };
+        const hits = ALL_MACHINES.filter(m => !q ||
+            normalizeText(m.name).includes(q) || (m.aliases || []).some(a => normalizeText(a).includes(q)));
+        await interaction.respond(hits.slice(0, 25).map(m => ({
+            name: `[${tag[m.series] || 'その他'}] ${m.name}`.slice(0, 100),
+            value: m.id
+        })));
+    },
+
     async handleComponent(interaction) {
         const id = interaction.customId;
         if (!id.startsWith('minrepo_')) return false;
@@ -284,8 +301,8 @@ module.exports = {
         }
 
         // 機種プルダウン選択 → 即時解析実行（先にdeferReplyしてタイムアウトを防止）
-        if (id.startsWith('minrepo_select_machine_')) {
-            const parts = id.replace('minrepo_select_machine_', '').split('_');
+        if (id.startsWith('minrepo_select_machine_') || id.startsWith('minrepo_select_other_')) {
+            const parts = id.replace(/^minrepo_select_(machine|other)_/, '').split('_');
             const mode = parts[0];
             const hallId = parts[1];
             const machineId = interaction.values[0];

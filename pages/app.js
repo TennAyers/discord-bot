@@ -105,6 +105,19 @@ async function loadMachines() {
     hanaGroup.appendChild(opt);
   });
   sel.appendChild(hanaGroup);
+
+  for (const [key, label] of [['smart', '🎰 スマスロ'], ['normal', '🎯 その他（Aタイプ・技術介入）']]) {
+    if (!data[key]?.length) continue;
+    const group = document.createElement('optgroup');
+    group.label = label;
+    data[key].forEach(m => {
+      const opt = document.createElement('option');
+      opt.value = m.id;
+      opt.textContent = m.name;
+      group.appendChild(opt);
+    });
+    sel.appendChild(group);
+  }
 }
 
 // ---------------- マイホール管理 ----------------
@@ -323,7 +336,7 @@ function renderAnalyzeResults(data, mode) {
     ? (data.dates.length === 1 ? data.dates[0] : `${data.dates[data.dates.length - 1]} 〜 ${data.dates[0]}`)
     : 'なし';
 
-  sumBar.innerHTML = `📅 対象期間: <strong>${escapeHtml(dateText)}</strong> ｜ 該当台数: <strong>${Number(data.totalMatched) || 0}台</strong>（上位${data.units.length}台表示）`;
+  sumBar.innerHTML = `📅 対象期間: <strong>${escapeHtml(dateText)}</strong> ｜ 該当台数: <strong>${Number(data.totalMatched) || 0}台</strong>（${data.units.length >= (Number(data.totalMatched) || 0) ? '全台' : '上位' + data.units.length + '台'}表示）`;
 
   if (data.noData) {
     grid.innerHTML = '<div class="card"><p class="muted">対象日のデータがまだ取り込まれていません。データは毎時自動で取り込まれます（新しく登録したホールは過去1年分がそろうまで約1日）。</p></div>';

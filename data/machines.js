@@ -542,7 +542,9 @@ function getDropdownMachines() {
     const sortJp = (a, b) => a.name.localeCompare(b.name, 'ja');
     return {
         juggler: [...JUGGLER_MACHINES].sort(sortJp),
-        hanahana: [...HANAHANA_MACHINES].sort(sortJp)
+        hanahana: [...HANAHANA_MACHINES].sort(sortJp),
+        smart: OTHER_MACHINES.filter(m => m.series === 'smart').sort(sortJp),
+        normal: OTHER_MACHINES.filter(m => m.series !== 'smart').sort(sortJp)
     };
 }
 

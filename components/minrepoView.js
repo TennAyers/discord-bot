@@ -136,10 +136,25 @@ function createSearchSetupComponents(halls, mode, selectedHallId) {
         .addOptions(machineOptions.slice(0, 25));
     rows.push(new ActionRowBuilder().addComponents(machineMenu));
 
-    // 3行目: スマスロ自由入力・詳細条件モーダルを開くボタン
+    // 3行目: スマスロ・その他の機種プルダウン（25 件まで）
+    const { smart, normal } = getDropdownMachines();
+    const otherOptions = [
+        ...smart.map(m => ({ label: `[スマスロ] ${m.name}`.slice(0, 100), value: m.id })),
+        ...normal.map(m => ({ label: `[その他] ${m.name}`.slice(0, 100), value: m.id }))
+    ].slice(0, 25);
+    if (otherOptions.length) {
+        rows.push(new ActionRowBuilder().addComponents(
+            new StringSelectMenuBuilder()
+                .setCustomId(`minrepo_select_other_${mode}_${effectiveHallId}`)
+                .setPlaceholder('スマスロ・その他の機種を選択...')
+                .addOptions(otherOptions)
+        ));
+    }
+
+    // 4行目: スマスロ自由入力・詳細条件モーダルを開くボタン
     const customBtn = new ButtonBuilder()
         .setCustomId(`minrepo_open_custom_search_${mode}_${effectiveHallId}`)
-        .setLabel('⌨️ スマスロ機種名・詳細条件を入力して検索')
+        .setLabel('⌨️ 機種名・詳細条件を入力して検索')
         .setStyle(ButtonStyle.Primary);
 
     rows.push(new ActionRowBuilder().addComponents(customBtn));
@@ -209,7 +224,7 @@ function createAnalysisResultEmbed(hallName, mode, options, result) {
         .setDescription(
             `📅 対象日: **${dateRange}**\n` +
             `🎯 機種: **${String(options.machineLabel || options.machineQuery || '全機種').slice(0, 80)}** / 差枚上限: **${options.maxDiff}枚以下** / 最低G数: **${options.minGames}G**\n` +
-            `該当台数: **${result.totalMatched}台**（上位${Math.min(result.units.length, 8)}台を表示）`
+            `該当台数: **${result.totalMatched}台**`
         );
 
     if (result.noData) {
@@ -228,7 +243,11 @@ function createAnalysisResultEmbed(hallName, mode, options, result) {
         return embed;
     }
 
-    const displayUnits = result.units.slice(0, 8);
+    // 機種を選んだときは 10 台、全機種のときは 8 台。Embed は全体で 6000 文字までなので、超えそうなら手前で止める
+    const machineChosen = options.machineQuery && options.machineQuery !== 'all';
+    const displayUnits = result.units.slice(0, machineChosen ? 10 : 8);
+    let usedChars = (embed.data.title || '').length + (embed.data.description || '').length + 200;
+    let shown = 0;
     for (const u of displayUnits) {
         const l = u.latest;
         const bbStr = l.bbProb ? `1/${l.bbProb}` : '-';
@@ -274,11 +293,16 @@ function createAnalysisResultEmbed(hallName, mode, options, result) {
             );
         }
 
-        embed.addFields({
+        const field = {
             name: `#${u.unitNumber}番台｜${u.canonicalMachineName}`.slice(0, 256),
             value: lines.join('\n').slice(0, 1024)
-        });
+        };
+        if (usedChars + field.name.length + field.value.length > 5800) break;
+        usedChars += field.name.length + field.value.length;
+        embed.addFields(field);
+        shown++;
     }
+    embed.setDescription(`${embed.data.description}（上位${shown}台を表示）`);
 
     if (process.env.APP_URL) {
         embed.setFooter({ text: `全件詳細・フロアマップはWeb画面でも確認できます` });
