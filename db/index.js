@@ -292,6 +292,11 @@ async function getHallById(hallId, discordId) {
 let lastHallChangedAt = null;
 const getLastHallChangedAt = () => lastHallChangedAt;
 
+// 「前日データを今すぐ取得」が押された時刻。Oracle 側（scripts/check-new-hall.sh）が毎分見て、変わっていれば前日分を取りに行く
+let fetchRequestedAt = null;
+const requestYesterdayFetch = () => (fetchRequestedAt = Date.now());
+const getFetchRequestedAt = () => fetchRequestedAt;
+
 async function addUserHall(discordId, hallName, minrepoUrl) {
     const hall = await insertUserHall(discordId, hallName, minrepoUrl);
     lastHallChangedAt = Date.now();
@@ -819,6 +824,8 @@ async function getAllDistinctHallUrls() {
 
 module.exports = {
     getLastHallChangedAt,
+    requestYesterdayFetch,
+    getFetchRequestedAt,
     getCollectionStatus,
     initDb,
     isPostgresEnabled: () => usePostgres,

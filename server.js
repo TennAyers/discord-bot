@@ -123,7 +123,17 @@ app.get('/health', async (req, res) => {
 
 // Oracle 側の取得（scripts/check-new-hall.sh）が毎分見る。ホールが登録されると値が変わり、すぐ取得が始まる
 app.get('/api/collector/signal', (req, res) => {
-    res.json({ lastHallAddedAt: db.getLastHallChangedAt() });
+    res.json({ lastHallAddedAt: db.getLastHallChangedAt(), fetchRequestedAt: db.getFetchRequestedAt() });
+});
+
+// 「前日データを今すぐ取得」: 取得そのものは Oracle が行う（Render からはみんレポが読めない）。ここでは依頼を記録するだけ
+const FETCH_REQUEST_COOLDOWN_MS = 60 * 1000;
+app.post('/api/collector/request', requireAuth, (req, res) => {
+    const last = db.getFetchRequestedAt() || 0;
+    if (Date.now() - last < FETCH_REQUEST_COOLDOWN_MS) {
+        return res.json({ requestedAt: last, already: true });
+    }
+    res.json({ requestedAt: db.requestYesterdayFetch(), already: false });
 });
 
 app.get('/api/scheduler/status', requireAuth, (req, res) => {

@@ -214,6 +214,19 @@ module.exports = {
         if (!(await checkAllowedChannel(interaction))) return true;
 
         // マイホール一覧表示
+        if (id === 'minrepo_fetch_yesterday_now') {
+            const last = db.getFetchRequestedAt() || 0;
+            const already = Date.now() - last < 60 * 1000;
+            if (!already) db.requestYesterdayFetch();
+            await interaction.reply({
+                content: (already ? '⏳ 少し前に依頼済みです。' : '⚡ 前日データの取得を依頼しました。') +
+                    '\n1 分以内に取得が始まり、数分で取り込まれます（みんレポにまだ載っていないホールは取れません）。' +
+                    '\n終わったら「📉 前日へこみ検索」で確認してください。',
+                flags: MessageFlags.Ephemeral
+            });
+            return true;
+        }
+
         if (id === 'minrepo_list_halls') {
             await sendHallList(interaction);
             return true;

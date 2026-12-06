@@ -192,6 +192,38 @@ function renderHallList() {
 }
 
 
+// 前日データの即時取得: Render に依頼を記録 → Oracle が 1 分以内に取りに行く。取り込まれるまで様子を見る
+function jstYesterday() {
+  return new Date(Date.now() + 9 * 3600e3 - 24 * 3600e3).toISOString().slice(0, 10);
+}
+
+async function fetchYesterdayNow() {
+  const hall = state.activeHall;
+  if (!hall) return;
+  const btn = $('fetchYesterdayBtn');
+  const status = $('fetchYesterdayStatus');
+  const date = jstYesterday();
+  const show = (text) => { if (state.activeHall?.id === hall.id) status.textContent = text; };
+  btn.disabled = true;
+  try {
+    const r = await api('/api/collector/request', { method: 'POST' });
+    show(`⏳ ${r.already ? '依頼済みです。' : '取得を依頼しました。'}取り込みを待っています…（数分かかります）`);
+    for (let i = 0; i < 40; i++) {
+      await new Promise(res => setTimeout(res, 15000));
+      const d = await api(`/api/halls/${hall.id}/daily?date=${date}`).catch(() => null);
+      if (d && !d.notCollected && d.units?.length) {
+        show(`✅ ${date} の ${d.units.length}台が取り込まれました`);
+        return;
+      }
+    }
+    show(`⚠️ ${date} の分はまだ取り込まれていません（みんレポにまだ載っていない可能性があります）`);
+  } catch (err) {
+    show(`⚠️ ${err.message}`);
+  } finally {
+    btn.disabled = false;
+  }
+}
+
 async function selectHall(hall, skipDirtyConfirm = false) {
   // 開いているのと同じホールなら、フロアマップは読み込み直さない（編集中の配置を消さないため）
   const same = state.activeHall?.id === hall.id && window.Floor && Floor.hallId === hall.id;
@@ -210,6 +242,7 @@ async function selectHall(hall, skipDirtyConfirm = false) {
   $('activeHallTitle').textContent = hall.hall_name;
   $('activeHallLink').textContent = hall.minrepo_url;
   $('activeHallLink').href = safeHttpUrl(hall.minrepo_url);
+  $('fetchYesterdayStatus').textContent = '';
 
   // 他メンバーのホール閲覧時はバッジ＋マイホールへコピーボタンを表示（配置の編集は本人だけ）
   if (!state.isOwner) {
@@ -320,7 +353,7 @@ function renderUnitCardHtml(u, mode) {
   if (l.grape) {
     smallRoleHtml = `
       <div class="small-role-box">
-        🍇 <strong>ぶどう逆算:</strong> ${escapeHtml(l.grape.label)}${l.grape.prob ? `（約${Number(l.grape.count)}回）` : ''}
+        🍇 <strong>ぶどう逆算:</strong> 適当押し ${escapeHtml(l.grape.label)}${l.grape.prob ? `（約${Number(l.grape.count)}回）` : ''}${l.grape.perfect?.prob ? ` / 完全攻略 ${escapeHtml(l.grape.perfect.label)}` : ''}
       </div>`;
   } else if (l.hanahanaBell) {
     const hb = l.hanahanaBell;
@@ -389,6 +422,8 @@ function renderUnitCardHtml(u, mode) {
 // ---------------- イベントバインド ----------------
 
 function bindEvents() {
+  $('fetchYesterdayBtn').addEventListener('click', fetchYesterdayNow);
+
   $('devLoginBtn').addEventListener('click', async () => {
     await api('/auth/dev-login', { method: 'POST', body: JSON.stringify({ username: 'テストユーザー' }) });
     location.reload();

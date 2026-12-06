@@ -38,58 +38,76 @@ function formatSmallRoleResult(games, rawCount) {
     };
 }
 
+// 小役の取得率（目押しの仕方ごと）。kenslo65536.com の逆算ページの前提に合わせた値
+// ジャグラー: 適当押しでチェリー 2/3・ベル 22.2%・ピエロ 10.1%、完全攻略は全部取る
+const JUGGLER_TAKE = {
+    loose: { cherry: 2 / 3, bell: 0.222, pierrot: 0.101 },
+    perfect: { cherry: 1, bell: 1, pierrot: 1 }
+};
+// ハナハナ: 適当はチェリー 2/3・スイカ 55.98%、チェリー狙いはチェリーだけ全部、完全は両方全部
+const HANAHANA_TAKE = {
+    loose: { cherry: 2 / 3, watermelon: 0.5598 },
+    cherry: { cherry: 1, watermelon: 0.5598 },
+    perfect: { cherry: 1, watermelon: 1 }
+};
+
+function canReverseCalc(games, diffCoins, bb, rb) {
+    if (!Number.isFinite(games) || games < 100 || !Number.isFinite(diffCoins)) return false;
+    return !(bb === null || rb === null || !Number.isFinite(bb) || !Number.isFinite(rb));
+}
+
+// 差枚から「ボーナスとリプレイを除いた小役の払出合計」を出す
+// 差枚 = 払出 − 投入。リプレイ中は投入しないので 投入 = 3 × (G − リプレイ回数)
+function smallRolePayout(p, games, diffCoins, bb, rb) {
+    const replays = games / p.replayProb;
+    return diffCoins + 3 * (games - replays) - (bb * p.bb) - (rb * p.rb);
+}
+
 /**
  * ジャグラーシリーズのぶどう確率を逆算する
+ * ぶどう回数 = (小役払出 − チェリー・ベル・ピエロの取れた分の見込み) ÷ ぶどう払出
+ * 適当押し（既定。設定推定に使う）と完全攻略（perfect）の 2 通り
  */
 function reverseCalculateJugglerGrape(spec, games, diffCoins, bb, rb) {
     if (!spec || spec.series !== 'juggler') return null;
-    if (!Number.isFinite(games) || games < 100 || !Number.isFinite(diffCoins)) return null;
-    if (bb === null || rb === null || !Number.isFinite(bb) || !Number.isFinite(rb)) return null;
+    if (!canReverseCalc(games, diffCoins, bb, rb)) return null;
 
     const p = spec.payouts;
-    const totalIn = games * 3;
-    const totalOut = totalIn + diffCoins;
-    const bonusOut = (bb * p.bb) + (rb * p.rb);
-    const replayOut = (games / p.replayProb) * 3;
-    const cherryOut = (games / p.cherryProb) * p.cherry;
-
-    const grapeCoins = totalOut - bonusOut - replayOut - cherryOut;
-    const grapeCount = grapeCoins / p.mainSmall;
-    return formatSmallRoleResult(games, grapeCount);
+    const small = smallRolePayout(p, games, diffCoins, bb, rb);
+    const calcMode = (take) => {
+        const others = (games / p.cherryProb) * p.cherry * take.cherry
+            + (p.bellProb ? (games / p.bellProb) * (p.bell || 14) * take.bell : 0)
+            + (p.pierrotProb ? (games / p.pierrotProb) * (p.pierrot || 10) * take.pierrot : 0);
+        return formatSmallRoleResult(games, (small - others) / p.mainSmall);
+    };
+    const loose = calcMode(JUGGLER_TAKE.loose);
+    return { ...loose, loose, perfect: calcMode(JUGGLER_TAKE.perfect) };
 }
 
 /**
  * ハナハナシリーズのベル確率を3パターンで逆算する
- * 1. loose（適当押し）: スイカ・チェリーをほぼ取りこぼす前提（小役控除なし）
- * 2. cherry（チェリー狙い）: チェリーのみ奪取、スイカは考慮しない
- * 3. perfect（完全攻略）: チェリー・スイカともに100%奪取
+ * 1. loose（適当押し）: チェリー 2/3・スイカ約56% を取った前提
+ * 2. cherry（チェリー狙い）: チェリーは全部、スイカは適当
+ * 3. perfect（完全攻略）: チェリー・スイカともに全部
  */
 function reverseCalculateHanahanaBell(spec, games, diffCoins, bb, rb) {
     if (!spec || spec.series !== 'hanahana') return null;
-    if (!Number.isFinite(games) || games < 100 || !Number.isFinite(diffCoins)) return null;
-    if (bb === null || rb === null || !Number.isFinite(bb) || !Number.isFinite(rb)) return null;
+    if (!canReverseCalc(games, diffCoins, bb, rb)) return null;
 
     const p = spec.payouts;
-    const totalIn = games * 3;
-    const totalOut = totalIn + diffCoins;
-    const bonusOut = (bb * p.bb) + (rb * p.rb);
-    const replayOut = (games / p.replayProb) * 3;
+    const small = smallRolePayout(p, games, diffCoins, bb, rb);
     const cherryOut = (games / p.cherryProb) * p.cherry;
     const watermelonOut = (games / p.watermelonProb) * p.watermelon;
-
-    const calcMode = (extraDeduct) => {
-        const bellCoins = totalOut - bonusOut - replayOut - extraDeduct;
-        const bellCount = bellCoins / p.mainSmall;
-        return formatSmallRoleResult(games, bellCount);
-    };
+    const calcMode = (take) =>
+        formatSmallRoleResult(games, (small - cherryOut * take.cherry - watermelonOut * take.watermelon) / p.mainSmall);
 
     return {
         bellPayout: p.mainSmall,
         watermelonPayout: p.watermelon,
         cherryPayout: p.cherry,
-        loose: calcMode(0),
-        cherry: calcMode(cherryOut),
-        perfect: calcMode(cherryOut + watermelonOut)
+        loose: calcMode(HANAHANA_TAKE.loose),
+        cherry: calcMode(HANAHANA_TAKE.cherry),
+        perfect: calcMode(HANAHANA_TAKE.perfect)
     };
 }
 

@@ -20,7 +20,8 @@ function normalizeText(str) {
 }
 
 // ---------------- ジャグラーシリーズ（昇順・全8機種） ----------------
-// 共通: ぶどう払出8枚 / チェリー払出2枚 / リプレイ 1/7.298 / 6段階設定
+// 共通: ぶどう8枚 / ベル14枚 / ピエロ10枚 / リプレイ 1/7.298 / 6段階設定
+// チェリー（取れる分の確率と払出）・ベル/ピエロ確率・ぶどう確率は kenslo65536.com の逆算ページの値に合わせた
 const JUGGLER_MACHINES = [
     {
         id: 'im_juggler_ex',
@@ -28,7 +29,7 @@ const JUGGLER_MACHINES = [
         series: 'juggler',
         aliases: ['アイム', 'sアイム', 'sアイムジャグラー', 'アイムジャグラー', 'ネオアイム', 'ネオアイムジャグラー', 'ネオアイムジャグラーex', '6号機アイム'],
         settingLevels: ['1', '2', '3', '4', '5', '6'],
-        payouts: { bb: 252, rb: 96, mainSmall: 8, cherry: 2, replayProb: 7.298, cherryProb: 35.6 },
+        payouts: { bb: 252, rb: 96, mainSmall: 8, cherry: 2, replayProb: 7.298, cherryProb: 35.6, bell: 14, bellProb: 1092.27, pierrot: 10, pierrotProb: 1092.27 },
         specs: {
             '1': { bb: 273.1, rb: 439.8, combined: 168.5, mainSmall: 6.02, rate: 97.0 },
             '2': { bb: 269.7, rb: 399.6, combined: 161.0, mainSmall: 6.02, rate: 98.0 },
@@ -44,13 +45,13 @@ const JUGGLER_MACHINES = [
         series: 'juggler',
         aliases: ['ウルトラミラクル', 'ウルミラ', 'ミラクルジャグラー', 'sウルトラミラクルジャグラー'],
         settingLevels: ['1', '2', '3', '4', '5', '6'],
-        payouts: { bb: 240, rb: 96, mainSmall: 8, cherry: 2, replayProb: 7.298, cherryProb: 35.0 },
+        payouts: { bb: 240, rb: 96, mainSmall: 8, cherry: 2, replayProb: 7.298, cherryProb: 35.027, bell: 14, bellProb: 1024, pierrot: 10, pierrotProb: 1024 },
         specs: {
             '1': { bb: 267.5, rb: 425.6, combined: 164.3, mainSmall: 5.93, rate: 97.0 },
-            '2': { bb: 261.1, rb: 402.1, combined: 158.3, mainSmall: 5.91, rate: 98.1 },
-            '3': { bb: 256.0, rb: 350.5, combined: 147.9, mainSmall: 5.89, rate: 99.8 },
-            '4': { bb: 242.7, rb: 322.8, combined: 138.6, mainSmall: 5.86, rate: 102.1 },
-            '5': { bb: 233.2, rb: 297.9, combined: 130.8, mainSmall: 5.84, rate: 104.5 },
+            '2': { bb: 261.1, rb: 402.1, combined: 158.3, mainSmall: 5.93, rate: 98.1 },
+            '3': { bb: 256.0, rb: 350.5, combined: 147.9, mainSmall: 5.93, rate: 99.8 },
+            '4': { bb: 242.7, rb: 322.8, combined: 138.6, mainSmall: 5.93, rate: 102.1 },
+            '5': { bb: 233.2, rb: 297.9, combined: 130.8, mainSmall: 5.87, rate: 104.5 },
             '6': { bb: 216.3, rb: 277.7, combined: 121.6, mainSmall: 5.81, rate: 108.1 }
         }
     },
@@ -60,7 +61,7 @@ const JUGGLER_MACHINES = [
         series: 'juggler',
         aliases: ['ゴージャグ', 'ゴージャグ3', 'ゴーゴージャグラー', 'sゴーゴージャグラー3', 'gogoジャグラー3'],
         settingLevels: ['1', '2', '3', '4', '5', '6'],
-        payouts: { bb: 240, rb: 96, mainSmall: 8, cherry: 2, replayProb: 7.298, cherryProb: 35.5 },
+        payouts: { bb: 240, rb: 96, mainSmall: 8, cherry: 2, replayProb: 7.298, cherryProb: 33.539, bell: 14, bellProb: 1092.27, pierrot: 10, pierrotProb: 1092.27 },
         specs: {
             '1': { bb: 259.0, rb: 354.2, combined: 149.6, mainSmall: 6.25, rate: 97.2 },
             '2': { bb: 258.0, rb: 332.7, combined: 145.3, mainSmall: 6.20, rate: 98.2 },
@@ -77,14 +78,14 @@ const JUGGLER_MACHINES = [
         aliases: ['ガールズss', 'ジャグラーガールズ', 'sジャグラーガールズss'],
         exactAliases: ['ガールズ'],
         settingLevels: ['1', '2', '3', '4', '5', '6'],
-        payouts: { bb: 240, rb: 96, mainSmall: 8, cherry: 2, replayProb: 7.298, cherryProb: 35.6 },
+        payouts: { bb: 240, rb: 96, mainSmall: 8, cherry: 2, replayProb: 7.298, cherryProb: 33.335, bell: 14, bellProb: 1092.27, pierrot: 10, pierrotProb: 1092.27 },
         specs: {
-            '1': { bb: 273.1, rb: 381.0, combined: 159.1, mainSmall: 5.98, rate: 97.0 },
-            '2': { bb: 270.8, rb: 350.5, combined: 152.8, mainSmall: 5.96, rate: 98.3 },
-            '3': { bb: 260.1, rb: 316.6, combined: 142.8, mainSmall: 5.94, rate: 100.2 },
-            '4': { bb: 250.1, rb: 281.3, combined: 132.4, mainSmall: 5.90, rate: 102.6 },
-            '5': { bb: 243.6, rb: 270.8, combined: 128.3, mainSmall: 5.87, rate: 104.3 },
-            '6': { bb: 226.0, rb: 252.1, combined: 119.2, mainSmall: 5.83, rate: 107.5 }
+            '1': { bb: 273.1, rb: 381.0, combined: 159.1, mainSmall: 6.01, rate: 97.0 },
+            '2': { bb: 270.8, rb: 350.5, combined: 152.8, mainSmall: 6.01, rate: 98.3 },
+            '3': { bb: 260.1, rb: 316.6, combined: 142.8, mainSmall: 6.01, rate: 100.2 },
+            '4': { bb: 250.1, rb: 281.3, combined: 132.4, mainSmall: 6.01, rate: 102.6 },
+            '5': { bb: 243.6, rb: 270.8, combined: 128.3, mainSmall: 5.92, rate: 104.3 },
+            '6': { bb: 226.0, rb: 252.1, combined: 119.2, mainSmall: 5.89, rate: 107.5 }
         }
     },
     {
@@ -93,14 +94,14 @@ const JUGGLER_MACHINES = [
         series: 'juggler',
         aliases: ['ハッピー', 'ハッピージャグラー', 'ハッピージャグラーv3', 'ハッピージャグラーviii', 'sハッピージャグラーviii'],
         settingLevels: ['1', '2', '3', '4', '5', '6'],
-        payouts: { bb: 240, rb: 96, mainSmall: 8, cherry: 2, replayProb: 7.298, cherryProb: 57.5 },
+        payouts: { bb: 240, rb: 96, mainSmall: 8, cherry: 4, replayProb: 7.298, cherryProb: 56.594, bell: 14, bellProb: 655.36, pierrot: 10, pierrotProb: 655.36 },
         specs: {
-            '1': { bb: 273.1, rb: 397.2, combined: 161.8, mainSmall: 6.05, rate: 97.0 },
-            '2': { bb: 270.8, rb: 362.1, combined: 154.9, mainSmall: 6.03, rate: 98.1 },
-            '3': { bb: 263.2, rb: 332.7, combined: 146.9, mainSmall: 6.01, rate: 99.9 },
-            '4': { bb: 254.0, rb: 300.6, combined: 137.7, mainSmall: 5.85, rate: 102.9 },
-            '5': { bb: 239.2, rb: 273.1, combined: 127.5, mainSmall: 5.82, rate: 105.8 },
-            '6': { bb: 226.0, rb: 256.0, combined: 120.0, mainSmall: 5.79, rate: 108.4 }
+            '1': { bb: 273.1, rb: 397.2, combined: 161.8, mainSmall: 6.04, rate: 97.0 },
+            '2': { bb: 270.8, rb: 362.1, combined: 154.9, mainSmall: 6.01, rate: 98.1 },
+            '3': { bb: 263.2, rb: 332.7, combined: 146.9, mainSmall: 5.98, rate: 99.9 },
+            '4': { bb: 254.0, rb: 300.6, combined: 137.7, mainSmall: 5.86, rate: 102.9 },
+            '5': { bb: 239.2, rb: 273.1, combined: 127.5, mainSmall: 5.84, rate: 105.8 },
+            '6': { bb: 226.0, rb: 256.0, combined: 120.0, mainSmall: 5.82, rate: 108.4 }
         }
     },
     {
@@ -109,14 +110,14 @@ const JUGGLER_MACHINES = [
         series: 'juggler',
         aliases: ['ファンキー', 'ファンキー2', 'ファンキージャグラー', 'sファンキージャグラー2'],
         settingLevels: ['1', '2', '3', '4', '5', '6'],
-        payouts: { bb: 240, rb: 96, mainSmall: 8, cherry: 2, replayProb: 7.298, cherryProb: 35.6 },
+        payouts: { bb: 240, rb: 96, mainSmall: 8, cherry: 2, replayProb: 7.298, cherryProb: 33.729, bell: 14, bellProb: 1092.27, pierrot: 10, pierrotProb: 1092.27 },
         specs: {
             '1': { bb: 266.4, rb: 439.8, combined: 165.9, mainSmall: 5.94, rate: 97.0 },
-            '2': { bb: 259.0, rb: 407.1, combined: 158.3, mainSmall: 5.92, rate: 98.5 },
+            '2': { bb: 259.0, rb: 407.1, combined: 158.3, mainSmall: 5.93, rate: 98.5 },
             '3': { bb: 256.0, rb: 366.1, combined: 150.7, mainSmall: 5.88, rate: 99.8 },
             '4': { bb: 249.2, rb: 322.8, combined: 140.6, mainSmall: 5.83, rate: 102.0 },
-            '5': { bb: 240.1, rb: 299.3, combined: 133.2, mainSmall: 5.76, rate: 104.3 },
-            '6': { bb: 219.9, rb: 262.1, combined: 119.6, mainSmall: 5.67, rate: 109.0 }
+            '5': { bb: 240.1, rb: 299.3, combined: 133.2, mainSmall: 5.80, rate: 104.3 },
+            '6': { bb: 219.9, rb: 262.1, combined: 119.6, mainSmall: 5.77, rate: 109.0 }
         }
     },
     {
@@ -125,14 +126,14 @@ const JUGGLER_MACHINES = [
         series: 'juggler',
         aliases: ['マイジャグ', 'マイジャグ5', 'マイジャグv', 'マイジャグラー', 'マイジャグラー5', 'sマイジャグラーv'],
         settingLevels: ['1', '2', '3', '4', '5', '6'],
-        payouts: { bb: 240, rb: 96, mainSmall: 8, cherry: 2, replayProb: 7.298, cherryProb: 36.2 },
+        payouts: { bb: 240, rb: 96, mainSmall: 8, cherry: 2, replayProb: 7.298, cherryProb: 34.62, bell: 14, bellProb: 1024, pierrot: 10, pierrotProb: 1024 },
         specs: {
-            '1': { bb: 273.1, rb: 409.6, combined: 163.8, mainSmall: 5.90, rate: 97.0 },
-            '2': { bb: 270.8, rb: 385.5, combined: 159.1, mainSmall: 5.85, rate: 98.0 },
-            '3': { bb: 266.4, rb: 336.1, combined: 148.6, mainSmall: 5.80, rate: 99.9 },
-            '4': { bb: 254.0, rb: 290.0, combined: 135.4, mainSmall: 5.78, rate: 102.8 },
+            '1': { bb: 273.1, rb: 409.6, combined: 163.8, mainSmall: 5.91, rate: 97.0 },
+            '2': { bb: 270.8, rb: 385.5, combined: 159.1, mainSmall: 5.87, rate: 98.0 },
+            '3': { bb: 266.4, rb: 336.1, combined: 148.6, mainSmall: 5.83, rate: 99.9 },
+            '4': { bb: 254.0, rb: 290.0, combined: 135.4, mainSmall: 5.80, rate: 102.8 },
             '5': { bb: 240.1, rb: 268.6, combined: 126.8, mainSmall: 5.76, rate: 105.3 },
-            '6': { bb: 229.1, rb: 229.1, combined: 114.6, mainSmall: 5.66, rate: 109.4 }
+            '6': { bb: 229.1, rb: 229.1, combined: 114.6, mainSmall: 5.67, rate: 109.4 }
         }
     },
     {
@@ -141,14 +142,14 @@ const JUGGLER_MACHINES = [
         series: 'juggler',
         aliases: ['ミスター', 'mrジャグラー', 'sミスタージャグラー'],
         settingLevels: ['1', '2', '3', '4', '5', '6'],
-        payouts: { bb: 240, rb: 96, mainSmall: 8, cherry: 2, replayProb: 7.298, cherryProb: 36.8 },
+        payouts: { bb: 240, rb: 96, mainSmall: 8, cherry: 4, replayProb: 7.298, cherryProb: 37.236, bell: 14, bellProb: 655.36, pierrot: 10, pierrotProb: 655.36 },
         specs: {
-            '1': { bb: 268.6, rb: 374.5, combined: 156.4, mainSmall: 5.93, rate: 97.0 },
-            '2': { bb: 267.5, rb: 354.2, combined: 152.4, mainSmall: 5.91, rate: 98.2 },
-            '3': { bb: 260.1, rb: 331.0, combined: 145.6, mainSmall: 5.89, rate: 99.8 },
-            '4': { bb: 249.2, rb: 291.3, combined: 134.3, mainSmall: 5.86, rate: 102.3 },
-            '5': { bb: 240.9, rb: 257.0, combined: 124.4, mainSmall: 5.84, rate: 104.8 },
-            '6': { bb: 237.4, rb: 237.4, combined: 118.7, mainSmall: 5.81, rate: 107.3 }
+            '1': { bb: 268.6, rb: 374.5, combined: 156.4, mainSmall: 6.24, rate: 97.0 },
+            '2': { bb: 267.5, rb: 354.2, combined: 152.4, mainSmall: 6.18, rate: 98.2 },
+            '3': { bb: 260.1, rb: 331.0, combined: 145.6, mainSmall: 6.14, rate: 99.8 },
+            '4': { bb: 249.2, rb: 291.3, combined: 134.3, mainSmall: 6.10, rate: 102.3 },
+            '5': { bb: 240.9, rb: 257.0, combined: 124.4, mainSmall: 6.06, rate: 104.8 },
+            '6': { bb: 237.4, rb: 237.4, combined: 118.7, mainSmall: 6.02, rate: 107.3 }
         }
     }
 ];
@@ -162,14 +163,14 @@ const HANAHANA_MACHINES = [
         series: 'hanahana',
         aliases: ['キンハナ', 'キングハナハナ', 'sキングハナハナ30', 'キングハナハナ30'],
         settingLevels: ['1', '2', '3', '4', '5', '6'],
-        payouts: { bb: 260, rb: 120, mainSmall: 9, watermelon: 6, cherry: 2, replayProb: 7.298, cherryProb: 48.0, watermelonProb: 160.0 },
+        payouts: { bb: 260, rb: 120, mainSmall: 9, watermelon: 6, cherry: 4, replayProb: 7.298, cherryProb: 48.01, watermelonProb: 160.23 },
         specs: {
-            '1': { bb: 292.0, rb: 489.0, combined: 183.0, mainSmall: 7.45, rate: 97.0 },
-            '2': { bb: 280.0, rb: 452.0, combined: 173.0, mainSmall: 7.40, rate: 99.0 },
-            '3': { bb: 268.0, rb: 420.0, combined: 164.0, mainSmall: 7.36, rate: 101.0 },
-            '4': { bb: 257.0, rb: 390.0, combined: 155.0, mainSmall: 7.32, rate: 103.0 },
-            '5': { bb: 244.0, rb: 360.0, combined: 145.0, mainSmall: 7.28, rate: 106.0 },
-            '6': { bb: 232.0, rb: 332.0, combined: 136.0, mainSmall: 7.22, rate: 110.0 }
+            '1': { bb: 292.0, rb: 489.0, combined: 183.0, mainSmall: 7.15, rate: 97.0 },
+            '2': { bb: 280.0, rb: 452.0, combined: 173.0, mainSmall: 7.14, rate: 99.0 },
+            '3': { bb: 268.0, rb: 420.0, combined: 164.0, mainSmall: 7.14, rate: 101.0 },
+            '4': { bb: 257.0, rb: 390.0, combined: 155.0, mainSmall: 7.00, rate: 103.0 },
+            '5': { bb: 244.0, rb: 360.0, combined: 145.0, mainSmall: 6.95, rate: 106.0 },
+            '6': { bb: 232.0, rb: 332.0, combined: 136.0, mainSmall: 6.91, rate: 110.0 }
         }
     },
     {
@@ -181,10 +182,10 @@ const HANAHANA_MACHINES = [
         payouts: { bb: 240, rb: 96, mainSmall: 8, watermelon: 6, cherry: 2, replayProb: 7.298, cherryProb: 48.0, watermelonProb: 160.0 },
         specs: {
             '1': { bb: 270.0, rb: 387.0, combined: 159.0, mainSmall: 6.36, rate: 97.0 },
-            '2': { bb: 262.0, rb: 354.0, combined: 151.0, mainSmall: 6.33, rate: 99.0 },
+            '2': { bb: 262.0, rb: 354.0, combined: 151.0, mainSmall: 6.30, rate: 99.0 },
             '3': { bb: 252.0, rb: 322.0, combined: 141.0, mainSmall: 6.30, rate: 101.0 },
-            '4': { bb: 240.0, rb: 293.0, combined: 132.0, mainSmall: 6.27, rate: 103.0 },
-            '5': { bb: 229.0, rb: 267.0, combined: 123.0, mainSmall: 6.24, rate: 106.0 },
+            '4': { bb: 240.0, rb: 293.0, combined: 132.0, mainSmall: 6.26, rate: 103.0 },
+            '5': { bb: 229.0, rb: 267.0, combined: 123.0, mainSmall: 6.20, rate: 106.0 },
             '6': { bb: 218.0, rb: 242.0, combined: 114.0, mainSmall: 6.20, rate: 110.0 }
         }
     },
@@ -196,12 +197,12 @@ const HANAHANA_MACHINES = [
         settingLevels: ['1', '2', '3', '4', '5', '6'],
         payouts: { bb: 252, rb: 96, mainSmall: 9, watermelon: 6, cherry: 2, replayProb: 7.298, cherryProb: 48.0, watermelonProb: 160.0 },
         specs: {
-            '1': { bb: 256.0, rb: 642.0, combined: 183.0, mainSmall: 7.45, rate: 97.0 },
-            '2': { bb: 246.0, rb: 585.0, combined: 173.0, mainSmall: 7.40, rate: 99.0 },
-            '3': { bb: 235.0, rb: 537.0, combined: 163.0, mainSmall: 7.36, rate: 101.0 },
-            '4': { bb: 224.0, rb: 489.0, combined: 153.0, mainSmall: 7.32, rate: 103.0 },
-            '5': { bb: 212.0, rb: 442.0, combined: 143.0, mainSmall: 7.27, rate: 106.0 },
-            '6': { bb: 199.0, rb: 399.0, combined: 133.0, mainSmall: 7.20, rate: 110.0 }
+            '1': { bb: 256.0, rb: 642.0, combined: 183.0, mainSmall: 7.13, rate: 97.0 },
+            '2': { bb: 246.0, rb: 585.0, combined: 173.0, mainSmall: 7.09, rate: 99.0 },
+            '3': { bb: 235.0, rb: 537.0, combined: 163.0, mainSmall: 7.09, rate: 101.0 },
+            '4': { bb: 224.0, rb: 489.0, combined: 153.0, mainSmall: 7.02, rate: 103.0 },
+            '5': { bb: 212.0, rb: 442.0, combined: 143.0, mainSmall: 6.97, rate: 106.0 },
+            '6': { bb: 199.0, rb: 399.0, combined: 133.0, mainSmall: 6.97, rate: 110.0 }
         }
     },
     {
@@ -213,11 +214,11 @@ const HANAHANA_MACHINES = [
         settingLevels: ['1', '2', '3', '4', 'V'],
         payouts: { bb: 312, rb: 130, mainSmall: 8, watermelon: 10, cherry: 2, replayProb: 7.298, cherryProb: 48.0, watermelonProb: 160.0 },
         specs: {
-            '1': { bb: 299.3, rb: 496.5, combined: 186.7, mainSmall: 6.42, rate: 97.0 },
-            '2': { bb: 291.3, rb: 471.5, combined: 180.0, mainSmall: 6.38, rate: 99.0 },
-            '3': { bb: 281.3, rb: 442.8, combined: 172.0, mainSmall: 6.34, rate: 101.0 },
-            '4': { bb: 268.6, rb: 409.6, combined: 162.2, mainSmall: 6.29, rate: 104.0 },
-            'V': { bb: 253.0, rb: 372.4, combined: 150.7, mainSmall: 6.22, rate: 108.0 }
+            '1': { bb: 299.3, rb: 496.5, combined: 186.7, mainSmall: 7.63, rate: 97.0 },
+            '2': { bb: 291.3, rb: 471.5, combined: 180.0, mainSmall: 7.50, rate: 99.0 },
+            '3': { bb: 281.3, rb: 442.8, combined: 172.0, mainSmall: 7.47, rate: 101.0 },
+            '4': { bb: 268.6, rb: 409.6, combined: 162.2, mainSmall: 7.38, rate: 104.0 },
+            'V': { bb: 253.0, rb: 372.4, combined: 150.7, mainSmall: 7.27, rate: 108.0 }
         }
     },
     {
@@ -233,7 +234,7 @@ const HANAHANA_MACHINES = [
             '3': { bb: 273.0, rb: 425.0, combined: 166.0, mainSmall: 7.40, rate: 101.0 },
             '4': { bb: 262.0, rb: 397.0, combined: 157.0, mainSmall: 7.35, rate: 103.0 },
             '5': { bb: 249.0, rb: 366.0, combined: 148.0, mainSmall: 7.30, rate: 106.0 },
-            '6': { bb: 236.0, rb: 337.0, combined: 139.0, mainSmall: 7.24, rate: 109.0 }
+            '6': { bb: 236.0, rb: 337.0, combined: 139.0, mainSmall: 7.22, rate: 109.0 }
         }
     }
 ];

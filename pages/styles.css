@@ -189,6 +189,7 @@ input, select {
   margin-bottom: 16px;
 }
 .workspace-header h2 { margin: 0 0 4px; font-size: 1.3rem; }
+.fetch-now-row { display: flex; align-items: center; gap: 8px; margin-top: 8px; flex-wrap: wrap; }
 .hall-url-link { font-size: 0.8rem; color: #60a5fa; text-decoration: none; word-break: break-all; }
 
 .tabs { display: flex; gap: 8px; }

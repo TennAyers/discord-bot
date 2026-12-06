@@ -44,7 +44,11 @@ function createMinrepoPanelMessage() {
         new ButtonBuilder()
             .setCustomId('minrepo_start_search_consecutive')
             .setLabel('🔥 連日へこみ検索')
-            .setStyle(ButtonStyle.Danger)
+            .setStyle(ButtonStyle.Danger),
+        new ButtonBuilder()
+            .setCustomId('minrepo_fetch_yesterday_now')
+            .setLabel('⚡ 前日データを今すぐ取得')
+            .setStyle(ButtonStyle.Secondary)
     );
 
     const components = [row1];
@@ -244,7 +248,8 @@ function createAnalysisResultEmbed(hallName, mode, options, result) {
 
         // 小役逆算
         if (l.grape && l.grape.prob) {
-            lines.push(`🍇 ぶどう逆算: **${l.grape.label}** (約${l.grape.count}回)`);
+            lines.push(`🍇 ぶどう逆算: 適当 **${l.grape.label}** (約${l.grape.count}回)` +
+                (l.grape.perfect?.prob ? ` / 完全 **${l.grape.perfect.label}**` : ''));
         } else if (l.hanahanaBell) {
             const hb = l.hanahanaBell;
             lines.push(

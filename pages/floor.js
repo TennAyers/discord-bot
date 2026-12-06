@@ -1113,7 +1113,7 @@ const Floor = {
     const u = units.get(String(num));
     if (!u) return;
     const out = [];
-    if (u.grape) out.push(`<div class="d-box">🍇 <b>ぶどう逆算</b>　${esc(u.grape.label)}${u.grape.prob ? `（約${Number(u.grape.count)}回）` : ""}</div>`);
+    if (u.grape) out.push(`<div class="d-box">🍇 <b>ぶどう逆算</b>　適当押し ${esc(u.grape.label)}${u.grape.prob ? `（約${Number(u.grape.count)}回）` : ""}${u.grape.perfect?.prob ? `<br>完全攻略 ${esc(u.grape.perfect.label)}` : ""}</div>`);
     if (u.hanahanaBell) {
       const hb = u.hanahanaBell;
       out.push(`<div class="d-box">🔔 <b>ベル逆算</b>（ベル${Number(hb.bellPayout)}枚・スイカ${Number(hb.watermelonPayout)}枚）<br>
