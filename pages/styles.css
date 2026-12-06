@@ -213,6 +213,10 @@ input, select {
   gap: 10px;
 }
 .filter-actions { display: flex; align-items: center; gap: 12px; margin-top: 12px; }
+.link-card { display: flex; flex-direction: column; gap: 8px; font-size: 0.85rem; }
+.link-card p { margin: 0; }
+.link-actions { display: flex; gap: 8px; }
+#linkKeyText { width: 100%; font-family: monospace; font-size: 0.75rem; margin: 6px 0; }
 .status-text { font-size: 0.85rem; color: #93c5fd; }
 .summary-bar {
   margin: 14px 0;

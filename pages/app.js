@@ -51,6 +51,7 @@ async function init() {
     $('loginView').classList.add('hidden');
     $('appView').classList.remove('hidden');
     await loadHalls();
+    loadLinkStatus();
   } else {
     $('authArea').innerHTML = `<a href="/auth/discord" class="btn btn-sm btn-discord">ログイン</a>`;
     $('loginView').classList.remove('hidden');
@@ -235,6 +236,38 @@ async function fetchYesterdayNow() {
   } finally {
     btn.disabled = false;
   }
+}
+
+// ---------------- デスクトップ版との連携キー ----------------
+async function loadLinkStatus() {
+  try {
+    const st = await api('/api/desktop-link');
+    const fmt = (s) => s ? new Date(s).toLocaleString('ja-JP') : '-';
+    $('linkStatus').textContent = st.active
+      ? `連携中（発行 ${fmt(st.createdAt)} / 最後に受け取り ${fmt(st.lastUsedAt)}）`
+      : '連携していません。デスクトップ版からフロアマップを送るには、連携キーを発行してください。';
+    $('issueLinkKeyBtn').textContent = st.active ? 'キーを発行し直す' : '連携キーを発行';
+    $('revokeLinkKeyBtn').classList.toggle('hidden', !st.active);
+  } catch (err) {
+    $('linkStatus').textContent = `⚠️ ${err.message}`;
+  }
+}
+
+async function issueLinkKey() {
+  const again = !$('revokeLinkKeyBtn').classList.contains('hidden');
+  if (again && !confirm('今の連携キーは使えなくなります。発行し直しますか？')) return;
+  const { key } = await api('/api/desktop-link/key', { method: 'POST' });
+  $('linkKeyText').value = key;
+  $('linkKeyBox').classList.remove('hidden');
+  loadLinkStatus();
+}
+
+async function revokeLinkKey() {
+  if (!confirm('連携キーを取り消すと、デスクトップ版からは送れなくなります。取り消しますか？')) return;
+  await api('/api/desktop-link/key', { method: 'DELETE' });
+  $('linkKeyBox').classList.add('hidden');
+  $('linkKeyText').value = '';
+  loadLinkStatus();
 }
 
 async function selectHall(hall, skipDirtyConfirm = false) {
@@ -436,6 +469,12 @@ function renderUnitCardHtml(u, mode) {
 
 function bindEvents() {
   $('fetchYesterdayBtn').addEventListener('click', fetchYesterdayNow);
+  $('issueLinkKeyBtn').addEventListener('click', () => issueLinkKey().catch(err => alert(err.message)));
+  $('revokeLinkKeyBtn').addEventListener('click', () => revokeLinkKey().catch(err => alert(err.message)));
+  $('copyLinkKeyBtn').addEventListener('click', async () => {
+    await navigator.clipboard.writeText($('linkKeyText').value).catch(() => $('linkKeyText').select());
+    $('copyLinkKeyBtn').textContent = 'コピーしました';
+  });
 
   $('devLoginBtn').addEventListener('click', async () => {
     await api('/auth/dev-login', { method: 'POST', body: JSON.stringify({ username: 'テストユーザー' }) });

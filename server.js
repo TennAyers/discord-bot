@@ -13,6 +13,8 @@ const { analyzeHallHekomi, getAnalyzedUnitsForDate, getHallLayoutSeed } = requir
 const { startDailyScheduler, getSchedulerStatus } = require('./services/dailyScheduler');
 const { calcPayoutRate } = require('./services/slotCalculator');
 const floorLayout = require('./services/floorLayout');
+const desktopLink = require('./services/desktopLink');
+const { normalizeMinrepoUrl } = require('./utils/urlValidator');
 const { client, startBot } = require('./main');
 
 // /collect のユーザー単位レート制限（30秒クールダウン）
@@ -37,7 +39,11 @@ const COOKIE_BASE_OPTIONS = {
 };
 
 app.set('trust proxy', 1);
-app.use(express.json({ limit: '10mb' }));
+app.use(express.json({
+    limit: '10mb',
+    // デスクトップ版からの通信は、受け取ったままの本文で署名を確かめる
+    verify: (req, res, buf) => { if (req.originalUrl.startsWith('/api/desktop/')) req.rawBody = Buffer.from(buf); }
+}));
 app.use(cookieParser());
 app.use(express.static(path.join(__dirname, 'pages'), {
     etag: true,
@@ -802,6 +808,87 @@ app.put('/api/halls/:id/floor/image', requireAuth, async (req, res) => {
         res.json({ ok: true });
     } catch (error) {
         console.error('[PUT /api/halls/:id/floor/image]', error);
+        res.status(500).json({ error: '画像の保存に失敗しました。' });
+    }
+});
+
+// ---------------- デスクトップ版との連携（PC → ボットの一方向だけ） ----------------
+// 連携キーの発行・取り消し・状態（Web 画面でログインした本人だけ）
+app.get('/api/desktop-link', requireAuth, async (req, res) => {
+    try {
+        res.json(await desktopLink.keyStatus(req.user.discord_id));
+    } catch (error) {
+        console.error('[GET /api/desktop-link]', error);
+        res.status(500).json({ error: '連携の状態を読めませんでした。' });
+    }
+});
+
+app.post('/api/desktop-link/key', requireAuth, async (req, res) => {
+    try {
+        res.json({ key: await desktopLink.issueKey(req.user.discord_id) });
+    } catch (error) {
+        console.error('[POST /api/desktop-link/key]', error);
+        res.status(500).json({ error: '連携キーを発行できませんでした。' });
+    }
+});
+
+app.delete('/api/desktop-link/key', requireAuth, async (req, res) => {
+    try {
+        await desktopLink.revokeKey(req.user.discord_id);
+        res.json({ ok: true });
+    } catch (error) {
+        console.error('[DELETE /api/desktop-link/key]', error);
+        res.status(500).json({ error: '連携キーを取り消せませんでした。' });
+    }
+});
+
+// キーの持ち主が登録したホールのうち、URL が同じもの
+async function linkedHall(discordId, hallUrl) {
+    if (typeof hallUrl !== 'string' || !isValidMinrepoUrl(hallUrl)) return null;
+    const want = normalizeMinrepoUrl(hallUrl);
+    const halls = await db.getUserHalls(discordId);
+    return halls.find(h => normalizeMinrepoUrl(h.minrepo_url) === want) || null;
+}
+
+// 台の配置を受け取る（デスクトップ版と同じ形式）。返すのはフロアの id と名前だけ
+app.post('/api/desktop/floor', desktopLink.requireDesktopSignature, async (req, res) => {
+    try {
+        const hall = await linkedHall(req.linkUser, req.body?.hallUrl);
+        if (!hall) return res.status(404).json({ error: 'このホールがボットのマイホールに登録されていません。先にボットで登録してください。' });
+        const doc = floorLayout.sanitizeLayout(req.body?.doc);
+        if (!doc || countCells(doc) === 0) return res.status(400).json({ error: '台の配置が読み取れませんでした（保存していません）。' });
+        await db.saveFloorLayout(hall.id, doc);
+        console.log(`[desktop-link] ${hall.hall_name}: 配置を受け取りました（${countCells(doc)}台）`);
+        res.json({ ok: true, hallName: hall.hall_name, cells: countCells(doc), floors: doc.floors.map(f => ({ id: f.id, name: f.name })) });
+    } catch (error) {
+        console.error('[POST /api/desktop/floor]', error);
+        res.status(500).json({ error: '配置の保存に失敗しました。' });
+    }
+});
+
+// フロアの背景画像を受け取る（配置を先に送ってから）
+app.post('/api/desktop/floor/image', desktopLink.requireDesktopSignature, async (req, res) => {
+    try {
+        const hall = await linkedHall(req.linkUser, req.body?.hallUrl);
+        if (!hall) return res.status(404).json({ error: 'このホールがボットのマイホールに登録されていません。' });
+        const floorId = String(req.body?.floorId || '');
+        const row = await db.getFloorLayout(hall.id);
+        if (!floorId || !(row?.layout_json?.floors || []).some(f => String(f.id) === floorId)) {
+            return res.status(400).json({ error: 'フロアが見つかりません。' });
+        }
+        const data = req.body?.image_data;
+        if (typeof data !== 'string' || !/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/i.test(data)) {
+            return res.status(400).json({ error: '画像の形式が正しくありません（PNG・JPEG・WebP）。' });
+        }
+        if (data.length > 6 * 1024 * 1024) return res.status(413).json({ error: '画像が大きすぎます。' });
+        const used = await db.getFloorImagesSize(req.linkUser, hall.id, floorId);
+        if (used + data.length > FLOOR_IMAGES_LIMIT) {
+            return res.status(413).json({ error: '背景画像の合計が上限（約20MB）を超えます。' });
+        }
+        await db.saveFloorImage(hall.id, floorId, data);
+        res.json({ ok: true });
+    } catch (error) {
+        console.error('[POST /api/desktop/floor/image]', error);
         res.status(500).json({ error: '画像の保存に失敗しました。' });
     }
 });
