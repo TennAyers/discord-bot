@@ -5,7 +5,7 @@
  * （Oracle Cloud 東京の無料サーバー）でこのスクリプトを毎時動かして行う。Render のボットは保存された分を読むだけ。
  *
  * 1 回の実行でやること
- *   1. 登録された全ホールの「前日」の分（まだ掲載されていなければ次の実行で）
+ *   1. 登録された全ホールの「前日」の分を先に全部（まだ掲載されていなければ次の実行で）
  *   2. 新しく登録されたホールの「過去 1 年分」を少しずつ（1 回あたり MINREPO_BACKFILL_CHUNK 日分）
  *      → みんレポに一度に負担をかけないよう、毎時の実行で分けて取る（15 日 × 24 回 ≒ 1 日で 1 年分）
  *      取り終えたホールは記録しておき、以後は前日分だけになる
@@ -137,6 +137,8 @@ async function main() {
         }
         console.log(`[collect ${stamp()}] ${NEW_ONLY ? '新しいホール ' : ''}${targets.length}ホール（前日分${budget ? ` ＋ 過去分 最大${budget}日` : ''}）`);
 
+        // 1 周目: 全ホールの前日分（過去分に時間を取られて他のホールの前日分が遅れないよう、先に全部）
+        const work = [];
         for (const hall of targets) {
             const key = normalizeMinrepoUrl(hall.minrepo_url);
             const st = state[key] || (state[key] = { complete: false, failed: {}, firstSeenAt: new Date().toISOString() });
@@ -146,11 +148,7 @@ async function main() {
                     // 過去分を取り終えていなければ 1 年前までの一覧（1 ページ目で約 400 日分）、取り終えていれば直近だけ
                     const articles = await fetchHallArticleList(hall.minrepo_url, st.complete ? 7 : BACKFILL_DAYS + 30);
                     if (!(await collectYesterday(hall, articles))) failed++;
-                    if (!st.complete && budget > 0) {
-                        budget -= await backfill(hall, articles, st, budget);
-                    } else if (!st.complete) {
-                        console.log(`[collect] ${hall.hall_name}: 過去分は次の実行で取ります`);
-                    }
+                    work.push({ hall, st, articles });
                     break;
                 } catch (err) {
                     // データベースへの接続が一時的に切れただけなら、少し待ってもう 1 回
@@ -163,6 +161,21 @@ async function main() {
                     console.error(`[collect] ${hall.hall_name}: 失敗 ${err.message}`);
                     break;
                 }
+            }
+        }
+        await db.setSystemState(STATE_KEY, state).catch(err => console.warn('[collect] 進み具合を保存できませんでした:', err.message));
+
+        // 2 周目: 過去分（取り終えていないホールだけ、残りの日数の範囲で）
+        for (const { hall, st, articles } of work) {
+            if (st.complete) continue;
+            if (budget <= 0) {
+                console.log(`[collect] ${hall.hall_name}: 過去分は次の実行で取ります`);
+                continue;
+            }
+            try {
+                budget -= await backfill(hall, articles, st, budget);
+            } catch (err) {
+                console.error(`[collect] ${hall.hall_name}: 過去分 失敗 ${err.message}`);
             }
             await db.setSystemState(STATE_KEY, state).catch(err => console.warn('[collect] 進み具合を保存できませんでした:', err.message));
         }
