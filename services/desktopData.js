@@ -211,4 +211,32 @@ async function mergeIntoCache(hallUrl, byDate) {
     return { newDates, addedUnits, filledUnits, unchangedDates };
 }
 
-module.exports = { parseUpload, mergeIntoCache, parseCsv, toIsoDate };
+const EXPORT_MAX_DAYS = 31;
+
+/**
+ * デスクトップ版へ返す日別の差枚データ（from〜to, YYYY-MM-DD, 最大 31 日）。
+ * 返すのは表の値だけ: { 'YYYY-MM-DD': [{ n: 台番号, m: 機種名, d: 差枚|null, g: G数, bb, rb }, ...] }
+ */
+async function exportRange(hallUrl, from, to) {
+    const a = new Date(`${from}T00:00:00Z`), b = new Date(`${to}T00:00:00Z`);
+    if (!(a <= b)) throw new Error('期間の指定が正しくありません');
+    if ((b - a) / 86400000 + 1 > EXPORT_MAX_DAYS) throw new Error(`期間は ${EXPORT_MAX_DAYS} 日以内にしてください`);
+    const want = new Set((await db.getCachedDates(hallUrl)).filter(d => d >= from && d <= to));
+    const out = {};
+    for (const date of [...want].sort()) {
+        const cached = await db.getDailyCache(hallUrl, date);
+        const list = Array.isArray(cached?.units_json) ? cached.units_json : [];
+        const units = list.map(u => ({
+            n: String(u.unitNumber ?? ''),
+            m: String(u.machineName ?? '').slice(0, 80),
+            d: Number.isFinite(u.diff) && !u.diffMissing ? u.diff : null,
+            g: Number.isFinite(u.games) ? u.games : null,
+            bb: Number.isFinite(u.bb) ? u.bb : null,
+            rb: Number.isFinite(u.rb) ? u.rb : null
+        })).filter(u => /^\d{1,5}$/.test(u.n) && u.m);
+        if (units.length) out[date] = units;
+    }
+    return out;
+}
+
+module.exports = { parseUpload, mergeIntoCache, parseCsv, toIsoDate, exportRange, EXPORT_MAX_DAYS };

@@ -896,6 +896,31 @@ app.post('/api/desktop/data', desktopLink.requireDesktopSignature, async (req, r
     }
 });
 
+// ボットにたまっている日別の差枚データをデスクトップ版へ返す（デスクトップ版から頼まれたときだけ。最大 31 日分）
+app.post('/api/desktop/daily', desktopLink.requireDesktopSignature, async (req, res) => {
+    try {
+        const hall = await linkedHall(req.linkUser, req.body?.hallUrl);
+        if (!hall) return res.status(404).json({ error: 'このホールがボットのマイホールに登録されていません。先にボットで登録してください。' });
+        const from = String(req.body?.from || '').trim();
+        const to = String(req.body?.to || from).trim();
+        if (!isValidDateString(from) || !isValidDateString(to)) {
+            return res.status(400).json({ error: '期間は実在する YYYY-MM-DD 形式で指定してください。' });
+        }
+        let dates;
+        try {
+            dates = await desktopData.exportRange(hall.minrepo_url, from, to);
+        } catch (err) {
+            return res.status(400).json({ error: err.message });
+        }
+        const n = Object.keys(dates).length;
+        console.log(`[desktop-link] ${hall.hall_name}: 差枚データを返しました（${from}〜${to} / ${n}日分）`);
+        res.json({ ok: true, hallName: hall.hall_name, from, to, dates });
+    } catch (error) {
+        console.error('[POST /api/desktop/daily]', error);
+        res.status(500).json({ error: '日別データの読み出しに失敗しました。' });
+    }
+});
+
 // フロアの背景画像を受け取る（配置を先に送ってから）
 app.post('/api/desktop/floor/image', desktopLink.requireDesktopSignature, async (req, res) => {
     try {
