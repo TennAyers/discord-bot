@@ -45,6 +45,11 @@ app.use(express.json({
     // デスクトップ版からの通信は、受け取ったままの本文で署名を確かめる
     verify: (req, res, buf) => { if (req.originalUrl.startsWith('/api/desktop/')) req.rawBody = Buffer.from(buf); }
 }));
+// 本文が JSON として読めないとき（外部の起こし役が送る type=wake など）は、ログを汚さず 400 を返す
+app.use((err, req, res, next) => {
+    if (err && err.type === 'entity.parse.failed') return res.status(400).json({ error: 'JSON として読めません。' });
+    next(err);
+});
 app.use(cookieParser());
 app.use(express.static(path.join(__dirname, 'pages'), {
     etag: true,
@@ -896,11 +901,35 @@ app.post('/api/desktop/data', desktopLink.requireDesktopSignature, async (req, r
     }
 });
 
-// ボットにたまっている日別の差枚データをデスクトップ版へ返す（デスクトップ版から頼まれたときだけ。最大 31 日分）
+// ボットに登録されている全ホール（どのユーザーのホールでも）。URL ごとに 1 つ
+async function allDesktopHalls() {
+    const halls = await db.getAllDistinctHallUrls();
+    const out = [];
+    for (const h of halls) {
+        const dates = await db.getCachedDates(h.minrepo_url);
+        out.push({ name: String(h.hall_name || '').slice(0, 80), url: h.minrepo_url, latestDate: dates[0] || null, days: dates.length });
+    }
+    return out.sort((a, b) => a.name.localeCompare(b.name, 'ja'));
+}
+
+// デスクトップ版へ全ホールの一覧（名前・URL・データのある最新日・日数）を返す
+app.post('/api/desktop/halls', desktopLink.requireDesktopSignature, async (req, res) => {
+    try {
+        res.json({ ok: true, halls: await allDesktopHalls() });
+    } catch (error) {
+        console.error('[POST /api/desktop/halls]', error);
+        res.status(500).json({ error: 'ホール一覧の読み出しに失敗しました。' });
+    }
+});
+
+// ボットにたまっている日別の差枚データをデスクトップ版へ返す（全ホールが対象。最大 31 日分）
 app.post('/api/desktop/daily', desktopLink.requireDesktopSignature, async (req, res) => {
     try {
-        const hall = await linkedHall(req.linkUser, req.body?.hallUrl);
-        if (!hall) return res.status(404).json({ error: 'このホールがボットのマイホールに登録されていません。先にボットで登録してください。' });
+        const hallUrl = req.body?.hallUrl;
+        if (typeof hallUrl !== 'string' || !isValidMinrepoUrl(hallUrl)) return res.status(400).json({ error: 'ホールの URL が正しくありません。' });
+        const want = normalizeMinrepoUrl(hallUrl);
+        const hall = (await db.getAllDistinctHallUrls()).find(h => normalizeMinrepoUrl(h.minrepo_url) === want);
+        if (!hall) return res.status(404).json({ error: 'このホールはボットに登録されていません。' });
         const from = String(req.body?.from || '').trim();
         const to = String(req.body?.to || from).trim();
         if (!isValidDateString(from) || !isValidDateString(to)) {
